@@ -1,0 +1,24 @@
+{
+  "name": "two-rects",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build:share": "vite build --config vite.share.config.ts && mv share/index.html share/CU-XOR.html",
+    "build:pages": "vite build --config vite.share.config.ts --outDir pages"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "mediabunny": "^1.66.0"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules
+dist
+share
+pages
+.DS_Store
+# личные настройки и материалы — не публикуем
+.claude/
+references/
