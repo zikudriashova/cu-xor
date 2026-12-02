@@ -20,6 +20,7 @@ import {
 import { makeGrid } from '../core/grid';
 import type { Doc, VideoFormat } from '../core/types';
 import { buildScene, drawScene } from '../render/scene';
+import { assetSize, getAsset } from '../state/assets';
 import { type Timeline, frameCount, pairAt } from '../render/timeline';
 
 /** Размер кадра: целая клетка от короткой стороны, стороны чётные (требование H.264). */
@@ -105,7 +106,7 @@ export async function encodeVideo(job: VideoJob): Promise<VideoResult> {
       const pair = pairAt(tl, i * dt * 1000);
       ctx.fillStyle = job.doc.bg;
       ctx.fillRect(0, 0, width, height);
-      drawScene(ctx, buildScene(job.doc, pair, { cell, transparent: false, gridWidth }));
+      drawScene(ctx, buildScene(job.doc, pair, { cell, transparent: false, gridWidth, assetSize }), { image: (id) => getAsset(id)?.image });
       await source.add(i * dt, dt);
       job.onProgress?.((i + 1) / frames);
       // Отдаём управление браузеру, чтобы прогресс перерисовывался.

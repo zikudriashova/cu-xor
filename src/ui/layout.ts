@@ -5,6 +5,7 @@ import { encodeVideo } from '../export/video';
 import { cloneDoc } from '../core/doc';
 import { exportFileName, exportSVG } from '../export/svg';
 import { stateFromHash, stateFromJSON, stateToHash, stateToJSON } from '../state/serialize';
+import { addImageDataUrls, ensureAsset, exportAssets, getAsset, onAssetsChange } from '../state/assets';
 import { CanvasView } from './canvas';
 import { h, kbd } from './dom';
 import { HelpOverlay } from './help';
@@ -72,14 +73,18 @@ export function mountUI(root: HTMLElement, app: App): void {
       );
     },
     saveJSON: () => {
-      downloadText(exportFileName(app.doc, 'json'), stateToJSON(app.getState()), 'application/json');
+      // Картинка пересечения едет внутри пресета — у получателя она тоже откроется.
+      const assets = exportAssets(app.doc.icImage ? [app.doc.icImage] : []);
+      downloadText(exportFileName(app.doc, 'json'), stateToJSON(app.getState(), assets), 'application/json');
       app.toast('Пресет сохранён');
     },
     loadJSON: async () => {
       const file = await pickFile('application/json,.json');
       if (!file) return;
       try {
-        app.loadState(stateFromJSON(await file.text()), `Пресет ${file.name}`);
+        const st = stateFromJSON(await file.text());
+        await addImageDataUrls(st.assets);
+        app.loadState(st, `Пресет ${file.name}`);
         app.toast('Пресет загружен');
       } catch (err) {
         app.toast(`Не удалось прочитать пресет: ${(err as Error).message}`, 'error');
@@ -163,4 +168,53 @@ export function mountUI(root: HTMLElement, app: App): void {
   canvas.layout();
 
   installHotkeys({ app, variants, help, copySVG });
+
+  // ---------- картинка пересечения ----------
+  // Картинка загрузилась/восстановилась — перерисовать холст, панель и превью.
+  onAssetsChange(() => app.emit('doc', 'history'));
+  // После перезагрузки (или undo к старому шагу) достаём картинку из хранилища браузера.
+  const warned = new Set<string>();
+  const restoreImage = () => {
+    const id = app.doc.icImage;
+    if (!id || getAsset(id) || warned.has(id)) return;
+    ensureAsset(id).then((a) => {
+      if (a || warned.has(id) || app.doc.icImage !== id) return;
+      warned.add(id);
+      app.toast('Картинки пересечения нет в этом браузере — загрузите её заново или откройте JSON-пресет', 'warn');
+    });
+  };
+  app.on((k) => k.has('doc') && restoreImage());
+  restoreImage();
+
+  // Перетаскивание файла на холст.
+  const center = stage.querySelector<HTMLElement>('.stage-center')!;
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+  center.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'copy';
+    center.classList.add('drop-target');
+  });
+  center.addEventListener('dragleave', (e) => {
+    if (!center.contains(e.relatedTarget as Node | null)) center.classList.remove('drop-target');
+  });
+  center.addEventListener('drop', (e) => {
+    center.classList.remove('drop-target');
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const file = Array.from(e.dataTransfer!.files).find((f) => f.type.startsWith('image/'));
+    if (file) void app.loadIntersectImage(file);
+    else app.toast('Перетащите файл изображения (PNG, JPG, WebP, GIF, SVG)', 'warn');
+  });
+
+  // ⌘V с картинкой в буфере.
+  window.addEventListener('paste', (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    const file = item?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    void app.loadIntersectImage(file);
+  });
 }

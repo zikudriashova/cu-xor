@@ -23,7 +23,36 @@ describe('serialize', () => {
   it('JSON: туда и обратно', () => {
     const s = defaultState();
     s.doc.bg = '#112233';
-    expect(stateFromJSON(stateToJSON(s))).toEqual(s);
+    const back = stateFromJSON(stateToJSON(s));
+    expect({ doc: back.doc, prefs: back.prefs }).toEqual(s);
+    expect(back.assets).toEqual({});
+  });
+
+  it('JSON: картинка пересечения едет внутри пресета', () => {
+    const s = defaultState();
+    s.doc.mode = 'intersect';
+    s.doc.icImage = 'abc123';
+    s.doc.icFit = 'window';
+    const assets = { abc123: { dataUrl: 'data:image/png;base64,AAAA', name: 'photo.png' } };
+    const back = stateFromJSON(stateToJSON(s, assets));
+    expect(back.doc.icImage).toBe('abc123');
+    expect(back.doc.icFit).toBe('window');
+    expect(back.assets).toEqual(assets);
+  });
+
+  it('JSON: чужие данные вместо картинки отбрасываются', () => {
+    const back = stateFromJSON(JSON.stringify({ doc: { icImage: '../../x' }, assets: { x: { dataUrl: 'javascript:alert(1)' } } }));
+    expect(back.doc.icImage).toBe('');
+    expect(back.assets).toEqual({});
+  });
+
+  it('URL hash: id и режим картинки сохраняются', () => {
+    const s = defaultState();
+    s.doc.icImage = 'k9x2';
+    s.doc.icFit = 'window';
+    const back = stateFromHash('#' + stateToHash(s))!;
+    expect(back.doc.icImage).toBe('k9x2');
+    expect(back.doc.icFit).toBe('window');
   });
 
   it('мусор во входных данных заменяется значениями по умолчанию', () => {

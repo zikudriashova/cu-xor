@@ -4,7 +4,8 @@ import { workArea } from '../core/grid';
 import type { Pair, Rect, ShapeId } from '../core/types';
 import type { Validation } from '../core/validate';
 import { fmt, polysToD } from '../render/outline';
-import { type ShapePrim, gridD, gridPrim, shapePrims } from '../render/scene';
+import { type ImagePrim, type ShapePrim, gridD, gridPrim, patternMatrix, shapePrims } from '../render/scene';
+import { assetSize, getAsset } from '../state/assets';
 import { h, svgEl } from './dom';
 
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -54,6 +55,7 @@ export class CanvasView {
   readonly el: HTMLDivElement;
   private svg: SVGSVGElement;
   private bg: SVGRectElement;
+  private imageFill: ImageFill;
   private gridUnder: SVGPathElement;
   private gridOver: SVGPathElement;
   private shapesG: SVGGElement;
@@ -74,7 +76,9 @@ export class CanvasView {
     this.marginRect = svgEl('rect', { class: 'margin-guide', fill: 'none' });
     this.marginBand = svgEl('path', { class: 'margin-band', 'fill-rule': 'evenodd' });
     this.uiG = svgEl('g', { class: 'ui' });
-    this.svg.append(this.bg, this.gridUnder, this.shapesG, this.gridOver, this.marginBand, this.marginRect, this.uiG);
+    const defs = svgEl('defs');
+    this.imageFill = new ImageFill(defs);
+    this.svg.append(defs, this.bg, this.gridUnder, this.shapesG, this.gridOver, this.marginBand, this.marginRect, this.uiG);
     this.el = h('div', { class: 'canvas', tabIndex: -1 }, this.svg);
     this.valid = app.validation();
 
@@ -148,7 +152,9 @@ export class CanvasView {
   }
 
   private renderShapes(pair: Pair): void {
-    syncPrims(this.shapesG, shapePrims(this.app.doc, pair, this.cell));
+    const g = this.app.grid;
+    const prims = shapePrims(this.app.doc, pair, this.cell, { assetSize, artboard: { w: g.cols * this.cell, h: g.rows * this.cell } });
+    syncPrims(this.shapesG, prims, this.imageFill);
     this.renderUI(pair);
   }
 
@@ -297,11 +303,43 @@ function lockBadge(x: number, y: number): string {
   return `<g class="lock-badge" transform="translate(${fmt(x)} ${fmt(y)})"><rect width="18" height="18" rx="3"/><g transform="translate(1 1)" fill="none" stroke-width="1.4"><rect x="4.5" y="8" width="7" height="5" rx=".8"/><path d="M6 8V6.4a2 2 0 0 1 4 0V8"/></g></g>`;
 }
 
+/**
+ * Заливка картинкой на холсте: pattern в объектных единицах прямоугольника I.
+ * На каждом кадре меняется только матрица — картинка едет вместе с пересечением.
+ */
+class ImageFill {
+  readonly id = 'cv-img-pattern';
+  private pattern: SVGPatternElement;
+  private image: SVGImageElement;
+  private href = '';
+
+  constructor(defs: SVGDefsElement) {
+    this.pattern = svgEl('pattern', { id: this.id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
+    this.image = svgEl('image', { preserveAspectRatio: 'none' });
+    this.pattern.append(this.image);
+    defs.append(this.pattern);
+  }
+
+  update(p: ImagePrim): string {
+    const asset = getAsset(p.asset);
+    if (!asset) return 'none';
+    if (this.href !== asset.url) {
+      this.href = asset.url;
+      this.image.setAttribute('href', asset.url);
+      this.image.setAttribute('width', String(p.natural.width));
+      this.image.setAttribute('height', String(p.natural.height));
+    }
+    const [a, d, tx, ty] = patternMatrix(p);
+    this.image.setAttribute('transform', `matrix(${a} 0 0 ${d} ${tx} ${ty})`);
+    return `url(#${this.id})`;
+  }
+}
+
 /** Переиспользуем узлы: на каждом кадре меняются только атрибуты. */
-function syncPrims(g: SVGGElement, prims: ShapePrim[]): void {
+function syncPrims(g: SVGGElement, prims: ShapePrim[], imageFill: ImageFill): void {
   for (let i = 0; i < prims.length; i++) {
     const p = prims[i];
-    const tag = p.kind === 'rect' ? 'rect' : 'path';
+    const tag = p.kind === 'path' ? 'path' : 'rect';
     let el = g.children[i] as SVGElement | undefined;
     if (!el || el.tagName !== tag) {
       const n = svgEl(tag);
@@ -309,17 +347,19 @@ function syncPrims(g: SVGGElement, prims: ShapePrim[]): void {
       else g.appendChild(n);
       el = n;
     }
-    if (p.kind === 'rect') {
+    if (p.kind === 'path') {
+      el.setAttribute('d', polysToD(p.polys));
+      el.setAttribute('fill-rule', 'evenodd');
+    } else {
       el.setAttribute('x', fmt(p.x));
       el.setAttribute('y', fmt(p.y));
       el.setAttribute('width', fmt(p.w));
       el.setAttribute('height', fmt(p.h));
-    } else {
-      el.setAttribute('d', polysToD(p.polys));
-      el.setAttribute('fill-rule', 'evenodd');
     }
-    el.setAttribute('fill', p.fill);
-    if (p.opacity < 1) el.setAttribute('fill-opacity', fmt(p.opacity));
+    const fill = p.kind === 'image' ? imageFill.update(p) : p.fill;
+    const opacity = p.kind === 'image' ? 1 : p.opacity;
+    el.setAttribute('fill', fill);
+    if (opacity < 1) el.setAttribute('fill-opacity', fmt(opacity));
     else el.removeAttribute('fill-opacity');
     el.dataset.id = p.id;
   }

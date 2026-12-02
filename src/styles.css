@@ -827,6 +827,61 @@ kbd {
   cursor: default;
 }
 
+/* картинка пересечения */
+
+.img-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.img-thumb {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--ctl) center / cover no-repeat;
+  cursor: pointer;
+}
+
+.img-thumb:hover {
+  border-color: var(--fg-3);
+}
+
+.img-info {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  font: 11px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.img-info.warn {
+  color: var(--warn);
+  font-family: var(--sans);
+}
+
+.stage-center.drop-target::after {
+  content: 'Отпустите — картинка уйдёт в пересечение';
+  position: absolute;
+  inset: 12px;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--accent);
+  border-radius: 12px;
+  background: rgba(77, 141, 255, 0.08);
+  color: var(--fg);
+  font-size: 13px;
+  pointer-events: none;
+}
+
 /* петля */
 
 .loop-strip {

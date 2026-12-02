@@ -17,6 +17,8 @@ export const DEFAULT_DOC: Doc = {
   b: { ...ref.b, color: '#EFEFED', opacity: 1 },
   bg: '#000000',
   ic: '#FF4A1C',
+  icImage: '',
+  icFit: 'cover',
   grid: { show: true, color: '#8A8A8A', opacity: 1, above: false },
 };
 

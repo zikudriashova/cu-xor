@@ -5,10 +5,11 @@ import { feasibleMinSide, makeGrid, sameDims } from './core/grid';
 import { REFERENCE_GRID, REFERENCE_SIGNS } from './core/presets';
 import { repair, rescalePair, visualMapPair } from './core/rescale';
 import { Rng, normalizeSeed, randomSeed } from './core/rng';
-import type { AppState, Doc, Grid, GridSpec, Pair, Prefs, Rect, Rules, ShapeId } from './core/types';
+import type { AppState, Doc, Grid, GridSpec, ImageFit, Pair, Prefs, Rect, Rules, ShapeId } from './core/types';
 import { type Validation, validate } from './core/validate';
 import { Animator } from './render/animator';
 import { History } from './state/history';
+import { addImageFile } from './state/assets';
 import { type Timeline, buildTimeline, pairAt } from './render/timeline';
 
 export type ChangeKind = 'doc' | 'grid' | 'prefs' | 'selection' | 'history' | 'flash' | 'autoplay';
@@ -323,6 +324,31 @@ export class App {
     this.setDoc((d) => {
       [d.a.color, d.b.color] = [d.b.color, d.a.color];
     }, 'Цвета A↔B');
+  }
+
+  /** Картинка в пересечение. Режим переключается на Intersect — только там она видна. */
+  async loadIntersectImage(file: File): Promise<boolean> {
+    try {
+      const asset = await addImageFile(file);
+      const switched = this.doc.mode !== 'intersect';
+      this.setDoc((d) => {
+        d.icImage = asset.id;
+        d.mode = 'intersect';
+      }, 'Картинка I');
+      if (switched) this.toast('Включён режим Intersect — картинка показывается в пересечении');
+      return true;
+    } catch (err) {
+      this.toast((err as Error).message, 'error');
+      return false;
+    }
+  }
+
+  clearIntersectImage(): void {
+    this.setDoc((d) => (d.icImage = ''), 'Без картинки I');
+  }
+
+  setIntersectFit(fit: ImageFit): void {
+    this.setDoc((d) => (d.icFit = fit), fit === 'window' ? 'Картинка: окно' : 'Картинка: в пересечение');
   }
 
   swapLayers(): void {

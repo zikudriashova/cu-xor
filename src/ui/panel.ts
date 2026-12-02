@@ -2,11 +2,13 @@ import { type App, formatHold } from '../app';
 import { FORMATS, FORMAT_ORDER, feasibleMinSide } from '../core/grid';
 import { REFERENCE_GRID, REFERENCE_SIGNS } from '../core/presets';
 import { normalizeSeed } from '../core/rng';
-import type { EasingId, Mode, Module, ShapeId, VideoFormat } from '../core/types';
+import type { EasingId, ImageFit, Mode, Module, ShapeId, VideoFormat } from '../core/types';
 import { MODULES } from '../core/types';
 import { modeUsesOpacity } from '../render/scene';
 import { EASING_LABELS } from '../render/easing';
 import { DEFAULT_DOC } from '../state/defaults';
+import { getAsset } from '../state/assets';
+import { pickFile } from '../export/download';
 import { NO_VIDEO_HINT, videoFrameSize, videoSupport } from '../export/video';
 import { keyIndexAt } from '../render/timeline';
 import { withPair } from '../core/doc';
@@ -243,9 +245,57 @@ export class Panel {
           row('Цвет I', colorField(() => app.doc.ic, (v, fin) => app.setDoc((d) => (d.ic = v), fin ? 'Цвет пересечения' : undefined))),
           () => app.doc.mode === 'intersect',
         ),
+        visibleIf(row('Картинка I', this.imageField()), () => app.doc.mode === 'intersect'),
+        visibleIf(
+          row(
+            'Вписать',
+            segmented<ImageFit>(
+              [
+                { value: 'cover', label: 'Заполнить', title: 'Картинка заполняет пересечение и масштабируется вместе с ним' },
+                { value: 'window', label: 'Окно', title: 'Картинка закреплена за артбордом, пересечение — окно в неё' },
+              ],
+              () => app.doc.icFit,
+              (f) => app.setIntersectFit(f),
+            ),
+          ),
+          () => app.doc.mode === 'intersect' && !!app.doc.icImage,
+        ),
+        visibleIf(
+          ctl(h('div', { class: 'note' }, 'Картинку можно перетащить на холст или вставить ', kbd('⌘V'), '. Цвет I виден сквозь прозрачные места.')),
+          () => app.doc.mode === 'intersect',
+        ),
       ],
       { id: 'mode' },
     );
+  }
+
+  /** Загрузка / замена / удаление картинки пересечения. */
+  private imageField(): Control {
+    const app = this.app;
+    const pick = async () => {
+      const file = await pickFile('image/png,image/jpeg,image/webp,image/gif,image/svg+xml');
+      if (file) await app.loadIntersectImage(file);
+    };
+    const thumb = h('button', { class: 'img-thumb', type: 'button', title: 'Заменить картинку', onClick: pick });
+    const info = h('span', { class: 'img-info' });
+    const upload = button({ label: 'Загрузить…', cls: 'btn-sm', onClick: pick });
+    const remove = h('button', { class: 'icon-btn', type: 'button', title: 'Убрать картинку', html: ICONS.close, onClick: () => app.clearIntersectImage() });
+    return ctl(h('div', { class: 'img-field' }, thumb, info, upload, remove), () => {
+      const id = app.doc.icImage;
+      const a = getAsset(id);
+      thumb.hidden = !a;
+      upload.hidden = !!a;
+      remove.hidden = !id;
+      info.classList.toggle('warn', !!id && !a);
+      if (a) {
+        thumb.style.backgroundImage = `url("${a.url}")`;
+        info.textContent = `${a.width} × ${a.height}`;
+        info.title = a.name;
+      } else {
+        info.textContent = id ? 'нет на этом устройстве' : '';
+        info.title = id ? 'Картинка была в другом браузере или пресете — загрузите её заново' : '';
+      }
+    });
   }
 
   private modeSeg(): Control {
@@ -434,7 +484,7 @@ export class Panel {
       [
         ctl(wrap, () => {
           const d = app.doc;
-          const key = [d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.grid.show, d.grid.color, d.grid.opacity, d.grid.above].join();
+          const key = [d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.icImage, d.icFit, !!getAsset(d.icImage), d.grid.show, d.grid.color, d.grid.opacity, d.grid.above].join();
           if (key === lastKey) return;
           lastKey = key;
           tiles.forEach((t) => t.update());
@@ -495,7 +545,7 @@ export class Panel {
     const stripCtl = ctl(strip, () => {
       const { keys, error } = app.loopKeys();
       const d = app.doc;
-      const key = JSON.stringify([keys, d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.n, d.format, d.grid]);
+      const key = JSON.stringify([keys, d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.icImage, d.icFit, !!getAsset(d.icImage), d.n, d.format, d.grid]);
       if (key !== stripKey) {
         stripKey = key;
         strip.replaceChildren(

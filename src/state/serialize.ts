@@ -1,5 +1,5 @@
 import { FORMAT_ORDER } from '../core/grid';
-import type { AppState, Doc, EasingId, FormatId, Margin, Mode, Module, Prefs, Sequence, Shape, VideoFormat, VideoSource } from '../core/types';
+import type { AppState, Doc, EasingId, FormatId, ImageFit, Margin, Mode, Module, Prefs, Sequence, Shape, VideoFormat, VideoSource } from '../core/types';
 import { DEFAULT_DOC, DEFAULT_PREFS } from './defaults';
 
 const VERSION = 1;
@@ -60,6 +60,8 @@ export function sanitizeDoc(raw: unknown): Doc {
     b: sanitizeShape(o.b, d.b),
     bg: color(o.bg, d.bg),
     ic: color(o.ic, d.ic),
+    icImage: typeof o.icImage === 'string' && /^[a-z0-9]{1,24}$/.test(o.icImage) ? o.icImage : '',
+    icFit: oneOf(o.icFit as ImageFit, ['cover', 'window'] as const, d.icFit),
     grid: {
       show: bool(g.show, d.grid.show),
       color: color(g.color, d.grid.color),
@@ -110,14 +112,25 @@ export function sanitizePrefs(raw: unknown): Prefs {
 
 // ---------- JSON-пресет ----------
 
-export function stateToJSON(s: AppState): string {
-  return JSON.stringify({ app: 'two-rects', version: VERSION, doc: s.doc, prefs: s.prefs }, null, 2);
+export type AssetMap = Record<string, { dataUrl: string; name?: string }>;
+
+export function stateToJSON(s: AppState, assets: AssetMap = {}): string {
+  const payload: Record<string, unknown> = { app: 'two-rects', version: VERSION, doc: s.doc, prefs: s.prefs };
+  if (Object.keys(assets).length) payload.assets = assets;
+  return JSON.stringify(payload, null, 2);
 }
 
-export function stateFromJSON(text: string): AppState {
+export function stateFromJSON(text: string): AppState & { assets: AssetMap } {
   const raw = obj(JSON.parse(text));
   if (!raw.doc) throw new Error('В файле нет поля doc');
-  return { doc: sanitizeDoc(raw.doc), prefs: sanitizePrefs(raw.prefs) };
+  const assets: AssetMap = {};
+  for (const [id, v] of Object.entries(obj(raw.assets))) {
+    const a = obj(v);
+    if (typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) {
+      assets[id] = { dataUrl: a.dataUrl, name: typeof a.name === 'string' ? a.name : undefined };
+    }
+  }
+  return { doc: sanitizeDoc(raw.doc), prefs: sanitizePrefs(raw.prefs), assets };
 }
 
 // ---------- URL hash (читаемый) ----------
@@ -144,6 +157,7 @@ export function stateToHash(s: AppState): string {
     ['b', shape(d.b)],
     ['bg', hex(d.bg)],
     ['ic', hex(d.ic)],
+    ['img', [d.icImage, d.icFit].join(',')],
     ['grid', [b01(d.grid.show), hex(d.grid.color), n3(d.grid.opacity), b01(d.grid.above)].join(',')],
     ['strict', b01(p.strict)],
     ['mg', b01(p.showMargin)],
@@ -170,6 +184,7 @@ export function stateFromHash(hash: string): AppState | null {
     return { x, y, w, h: hh, color: c, opacity: o };
   };
   const [gs, gc, go, ga] = list('grid');
+  const [imgId, imgFit] = list('img');
   const [ad, ae, as, adl, aq] = list('anim');
   const [et, es, ec] = list('exp');
   const [vs, vc, vl, vf, vz, vr, vm, vlen, vseed] = list('vid');
@@ -188,6 +203,8 @@ export function stateFromHash(hash: string): AppState | null {
     b: shape('b'),
     bg: q.get('bg'),
     ic: q.get('ic'),
+    icImage: imgId,
+    icFit: imgFit,
     grid: { show: gs, color: gc, opacity: go, above: ga },
   });
   const prefs = sanitizePrefs({

@@ -86,8 +86,14 @@ export interface Doc extends GridSpec {
   bg: string;
   /** Цвет пересечения для режима Intersect color. */
   ic: string;
+  /** Картинка в пересечении (Intersect): id из state/assets, '' — нет. */
+  icImage: string;
+  /** cover — вписана в пересечение и масштабируется с ним; window — закреплена за артбордом, I — окно в неё. */
+  icFit: ImageFit;
   grid: GridStyle;
 }
+
+export type ImageFit = 'cover' | 'window';
 
 export type EasingId = 'linear' | 'ease-in-out' | 'expo-out' | 'back-out';
 export type Sequence = 'together' | 'move-resize';

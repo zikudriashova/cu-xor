@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { REFERENCE_SIGNS } from '../src/core/presets';
 import { exportSVG } from '../src/export/svg';
 import { edgesOf, intersectEdges, polysToD, rectMinus } from '../src/render/outline';
-import { shapePrims } from '../src/render/scene';
+import { type ImagePrim, buildScene, coverPlacement, patternMatrix, sceneToSVG, shapePrims } from '../src/render/scene';
 import { sampleTween, makeTween } from '../src/render/tween';
 import { DEFAULT_DOC } from '../src/state/defaults';
 import type { Doc } from '../src/core/types';
@@ -56,7 +56,7 @@ describe('scene modes', () => {
   it('intersect: A∖I, B∖I и I третьим цветом', () => {
     const p = shapePrims(docWith({ mode: 'intersect' }), pair, 10);
     expect(p.map((x) => x.id)).toEqual(['A', 'B', 'I']);
-    expect(p[2].fill).toBe(DEFAULT_DOC.ic);
+    expect(p[2].kind === 'rect' && p[2].fill).toBe(DEFAULT_DOC.ic);
   });
 });
 
@@ -98,5 +98,65 @@ describe('tween', () => {
     const mid = sampleTween(tw, 500);
     expect(mid.a.x).toBe(4);
     expect(mid.a.w).toBe(2);
+  });
+});
+
+describe('картинка в пересечении', () => {
+  // Ref 2: A {1,1,5,4}, B {3,2,4,6} → I = {3,2,3,3} клетки
+  const pair = { a: REFERENCE_SIGNS[1].a, b: REFERENCE_SIGNS[1].b };
+  const nat = { width: 400, height: 200 };
+  const assetSize = (id: string) => (id === 'img1' ? nat : undefined);
+  const doc = (fit: 'cover' | 'window', mode: Doc['mode'] = 'intersect') => docWith({ mode, icImage: 'img1', icFit: fit });
+
+  it('cover: заполняет коробку без искажений, по центру', () => {
+    const p = coverPlacement({ x: 0, y: 0, w: 100, h: 100 }, nat);
+    expect(p).toEqual({ x: -50, y: 0, w: 200, h: 100 });
+  });
+
+  it('Intersect: цвет I — подложка, картинка — отдельный прямоугольник поверх', () => {
+    const prims = shapePrims(doc('cover'), pair, 10, { assetSize, artboard: { w: 80, h: 80 } });
+    expect(prims.map((p) => p.id)).toEqual(['A', 'B', 'I', 'I-image']);
+    const img = prims[3] as ImagePrim;
+    expect([img.x, img.y, img.w, img.h]).toEqual([30, 20, 30, 30]);
+    expect(img.placement).toEqual({ x: 15, y: 20, w: 60, h: 30 });
+  });
+
+  it('окно: картинка закреплена за артбордом', () => {
+    const img = shapePrims(doc('window'), pair, 10, { assetSize, artboard: { w: 80, h: 80 } })[3] as ImagePrim;
+    expect(img.placement).toEqual({ x: -40, y: 0, w: 160, h: 80 });
+  });
+
+  it('в других режимах и без загруженной картинки — только цвет', () => {
+    expect(shapePrims(doc('cover', 'exclude'), pair, 10, { assetSize }).some((p) => p.kind === 'image')).toBe(false);
+    expect(shapePrims(doc('cover', 'overlay'), pair, 10, { assetSize }).some((p) => p.kind === 'image')).toBe(false);
+    expect(shapePrims(doc('cover'), pair, 10, { assetSize: () => undefined }).some((p) => p.kind === 'image')).toBe(false);
+  });
+
+  it('матрица pattern переводит пиксели картинки в доли прямоугольника I', () => {
+    const img = shapePrims(doc('cover'), pair, 10, { assetSize })[3] as ImagePrim;
+    const [a, d, tx, ty] = patternMatrix(img);
+    // картинка 400×200 → 60×30 px поверх I 30×30: ширина 2 доли, высота 1 доля, сдвиг −0.5 по x
+    expect(a * nat.width).toBeCloseTo(2);
+    expect(d * nat.height).toBeCloseTo(1);
+    expect(tx).toBeCloseTo(-0.5);
+    expect(ty).toBeCloseTo(0);
+  });
+
+  it('SVG: прямоугольник с image fill в формате Figma, без масок', () => {
+    const scene = buildScene(doc('cover'), pair, { cell: 10, assetSize });
+    const svg = sceneToSVG(scene, { href: () => 'data:image/png;base64,AAAA', idPrefix: 'x-' });
+    expect(svg).toContain('xmlns:xlink="http://www.w3.org/1999/xlink"');
+    expect(svg).toContain('<pattern id="x-pattern0" patternContentUnits="objectBoundingBox" width="1" height="1">');
+    expect(svg).toContain('<use xlink:href="#x-image0" transform="matrix(');
+    expect(svg).toContain('<image id="x-image0" width="400" height="200" preserveAspectRatio="none" xlink:href="data:image/png;base64,AAAA"/>');
+    expect(svg).toContain('<rect id="I-image" x="30" y="20" width="30" height="30" fill="url(#x-pattern0)"/>');
+    expect(svg).toContain('<rect id="I" ');
+    expect(svg).not.toMatch(/mask|filter|clipPath/);
+  });
+
+  it('SVG без доступной картинки — чистый, как раньше', () => {
+    const svg = sceneToSVG(buildScene(doc('cover'), pair, { cell: 10, assetSize }), { href: () => undefined });
+    expect(svg).not.toContain('pattern');
+    expect(svg).not.toContain('xlink');
   });
 });
