@@ -23,6 +23,8 @@ const int = (v: unknown, lo: number, hi: number, fb: number) => Math.round(num(v
 const oneOf = <T>(v: unknown, list: readonly T[], fb: T): T => (list.includes(v as T) ? (v as T) : fb);
 const bool = (v: unknown, fb: boolean) => (typeof v === 'boolean' ? v : v === '1' ? true : v === '0' ? false : fb);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+const assetId = (v: unknown): string => (typeof v === 'string' && /^[a-z0-9]{1,24}$/.test(v) ? v : '');
+const FITS: readonly ImageFit[] = ['cover', 'window'];
 
 const MODULES: readonly Module[] = [8, 12, 16, 24];
 const MARGINS: readonly Margin[] = [0, 1, 2];
@@ -39,6 +41,8 @@ function sanitizeShape(raw: unknown, fb: Shape): Shape {
     h: int(o.h, 1, 999, fb.h),
     color: color(o.color, fb.color),
     opacity: num(o.opacity, 0, 1, fb.opacity),
+    image: assetId(o.image),
+    fit: oneOf(o.fit as ImageFit, FITS, fb.fit),
   };
 }
 
@@ -60,8 +64,8 @@ export function sanitizeDoc(raw: unknown): Doc {
     b: sanitizeShape(o.b, d.b),
     bg: color(o.bg, d.bg),
     ic: color(o.ic, d.ic),
-    icImage: typeof o.icImage === 'string' && /^[a-z0-9]{1,24}$/.test(o.icImage) ? o.icImage : '',
-    icFit: oneOf(o.icFit as ImageFit, ['cover', 'window'] as const, d.icFit),
+    icImage: assetId(o.icImage),
+    icFit: oneOf(o.icFit as ImageFit, FITS, d.icFit),
     grid: {
       show: bool(g.show, d.grid.show),
       color: color(g.color, d.grid.color),
@@ -141,7 +145,7 @@ const n3 = (n: number) => String(Math.round(n * 1000) / 1000);
 
 export function stateToHash(s: AppState): string {
   const { doc: d, prefs: p } = s;
-  const shape = (sh: Shape) => [sh.x, sh.y, sh.w, sh.h, hex(sh.color), n3(sh.opacity)].join(',');
+  const shape = (sh: Shape) => [sh.x, sh.y, sh.w, sh.h, hex(sh.color), n3(sh.opacity), sh.image, sh.fit].join(',');
   const pairs: [string, string][] = [
     ['v', String(VERSION)],
     ['n', String(d.n)],
@@ -180,8 +184,8 @@ export function stateFromHash(hash: string): AppState | null {
   if (!q.has('a') || !q.has('b')) return null;
   const list = (k: string) => (q.get(k) ?? '').split(',');
   const shape = (k: string) => {
-    const [x, y, w, hh, c, o] = list(k);
-    return { x, y, w, h: hh, color: c, opacity: o };
+    const [x, y, w, hh, c, o, image, fit] = list(k);
+    return { x, y, w, h: hh, color: c, opacity: o, image, fit };
   };
   const [gs, gc, go, ga] = list('grid');
   const [imgId, imgFit] = list('img');

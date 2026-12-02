@@ -74,7 +74,7 @@ export function mountUI(root: HTMLElement, app: App): void {
     },
     saveJSON: () => {
       // Картинка пересечения едет внутри пресета — у получателя она тоже откроется.
-      const assets = exportAssets(app.doc.icImage ? [app.doc.icImage] : []);
+      const assets = exportAssets(app.imageIds());
       downloadText(exportFileName(app.doc, 'json'), stateToJSON(app.getState(), assets), 'application/json');
       app.toast('Пресет сохранён');
     },
@@ -175,13 +175,14 @@ export function mountUI(root: HTMLElement, app: App): void {
   // После перезагрузки (или undo к старому шагу) достаём картинку из хранилища браузера.
   const warned = new Set<string>();
   const restoreImage = () => {
-    const id = app.doc.icImage;
-    if (!id || getAsset(id) || warned.has(id)) return;
-    ensureAsset(id).then((a) => {
-      if (a || warned.has(id) || app.doc.icImage !== id) return;
-      warned.add(id);
-      app.toast('Картинки пересечения нет в этом браузере — загрузите её заново или откройте JSON-пресет', 'warn');
-    });
+    for (const id of app.imageIds()) {
+      if (getAsset(id) || warned.has(id)) continue;
+      ensureAsset(id).then((a) => {
+        if (a || warned.has(id) || !app.imageIds().includes(id)) return;
+        warned.add(id);
+        app.toast('Картинки нет в этом браузере — загрузите её заново или откройте JSON-пресет', 'warn');
+      });
+    }
   };
   app.on((k) => k.has('doc') && restoreImage());
   restoreImage();
@@ -203,8 +204,14 @@ export function mountUI(root: HTMLElement, app: App): void {
     if (!hasFiles(e)) return;
     e.preventDefault();
     const file = Array.from(e.dataTransfer!.files).find((f) => f.type.startsWith('image/'));
-    if (file) void app.loadIntersectImage(file);
-    else app.toast('Перетащите файл изображения (PNG, JPG, WebP, GIF, SVG)', 'warn');
+    if (!file) {
+      app.toast('Перетащите файл изображения (PNG, JPG, WebP, GIF, SVG)', 'warn');
+      return;
+    }
+    // Картинка уходит в ту форму, на которую её бросили.
+    const target = canvas.fillTargetAt(e.clientX, e.clientY);
+    if (target) void app.loadImage(target, file);
+    else app.toast(app.doc.mode === 'exclude' ? 'Здесь вырез — бросьте картинку на форму A или B' : 'Бросьте картинку на форму A, B или на пересечение', 'warn');
   });
 
   // ⌘V с картинкой в буфере.
@@ -215,6 +222,7 @@ export function mountUI(root: HTMLElement, app: App): void {
     const file = item?.getAsFile();
     if (!file) return;
     e.preventDefault();
-    void app.loadIntersectImage(file);
+    // В выбранную форму; без выбора — в пересечение (с переключением на Intersect).
+    void app.loadImage(app.selected ?? 'i', file);
   });
 }

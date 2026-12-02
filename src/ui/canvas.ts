@@ -1,4 +1,4 @@
-import type { App } from '../app';
+import type { App, FillTarget } from '../app';
 import { containsPoint, rectEq, toRect } from '../core/geometry';
 import { workArea } from '../core/grid';
 import type { Pair, Rect, ShapeId } from '../core/types';
@@ -55,7 +55,7 @@ export class CanvasView {
   readonly el: HTMLDivElement;
   private svg: SVGSVGElement;
   private bg: SVGRectElement;
-  private imageFill: ImageFill;
+  private imageFills: ImageFills;
   private gridUnder: SVGPathElement;
   private gridOver: SVGPathElement;
   private shapesG: SVGGElement;
@@ -77,7 +77,7 @@ export class CanvasView {
     this.marginBand = svgEl('path', { class: 'margin-band', 'fill-rule': 'evenodd' });
     this.uiG = svgEl('g', { class: 'ui' });
     const defs = svgEl('defs');
-    this.imageFill = new ImageFill(defs);
+    this.imageFills = new ImageFills(defs);
     this.svg.append(defs, this.bg, this.gridUnder, this.shapesG, this.gridOver, this.marginBand, this.marginRect, this.uiG);
     this.el = h('div', { class: 'canvas', tabIndex: -1 }, this.svg);
     this.valid = app.validation();
@@ -154,7 +154,7 @@ export class CanvasView {
   private renderShapes(pair: Pair): void {
     const g = this.app.grid;
     const prims = shapePrims(this.app.doc, pair, this.cell, { assetSize, artboard: { w: g.cols * this.cell, h: g.rows * this.cell } });
-    syncPrims(this.shapesG, prims, this.imageFill);
+    syncPrims(this.shapesG, prims, this.imageFills);
     this.renderUI(pair);
   }
 
@@ -245,6 +245,24 @@ export class CanvasView {
     return null;
   }
 
+  /**
+   * Какая заливаемая область под точкой экрана — для перетаскивания картинки.
+   * Пересечение: в Intersect это I, в Exclude — вырез (null), в Overlay — верхняя форма.
+   */
+  fillTargetAt(clientX: number, clientY: number): FillTarget | null {
+    const r = this.svg.getBoundingClientRect();
+    const x = (clientX - r.left) / this.cell;
+    const y = (clientY - r.top) / this.cell;
+    const p = this.app.display;
+    const inA = containsPoint(p.a, x, y);
+    const inB = containsPoint(p.b, x, y);
+    if (inA && inB) {
+      const mode = this.app.doc.mode;
+      return mode === 'intersect' ? 'i' : mode === 'exclude' ? null : this.app.doc.top;
+    }
+    return inA ? 'a' : inB ? 'b' : null;
+  }
+
   private shapeAt(x: number, y: number): ShapeId | null {
     const p = this.app.display;
     const sel = this.app.selected;
@@ -304,42 +322,45 @@ function lockBadge(x: number, y: number): string {
 }
 
 /**
- * Заливка картинкой на холсте: pattern в объектных единицах прямоугольника I.
- * На каждом кадре меняется только матрица — картинка едет вместе с пересечением.
+ * Заливки картинками на холсте: свой pattern на каждую область (A-image, B-image, I-image),
+ * в объектных единицах её контура. На каждом кадре меняется только матрица — картинка едет с формой.
  */
-class ImageFill {
-  readonly id = 'cv-img-pattern';
-  private pattern: SVGPatternElement;
-  private image: SVGImageElement;
-  private href = '';
+class ImageFills {
+  private items = new Map<string, { pattern: SVGPatternElement; image: SVGImageElement; href: string }>();
 
-  constructor(defs: SVGDefsElement) {
-    this.pattern = svgEl('pattern', { id: this.id, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
-    this.image = svgEl('image', { preserveAspectRatio: 'none' });
-    this.pattern.append(this.image);
-    defs.append(this.pattern);
-  }
+  constructor(private readonly defs: SVGDefsElement) {}
 
   update(p: ImagePrim): string {
     const asset = getAsset(p.asset);
-    if (!asset) return 'none';
-    if (this.href !== asset.url) {
-      this.href = asset.url;
-      this.image.setAttribute('href', asset.url);
-      this.image.setAttribute('width', String(p.natural.width));
-      this.image.setAttribute('height', String(p.natural.height));
+    if (!asset || p.w <= 0 || p.h <= 0) return 'none';
+    let it = this.items.get(p.id);
+    if (!it) {
+      const pattern = svgEl('pattern', { id: `cv-pat-${p.id}`, patternContentUnits: 'objectBoundingBox', width: 1, height: 1 });
+      const image = svgEl('image', { preserveAspectRatio: 'none' });
+      pattern.append(image);
+      this.defs.append(pattern);
+      it = { pattern, image, href: '' };
+      this.items.set(p.id, it);
+    }
+    if (it.href !== asset.url) {
+      it.href = asset.url;
+      it.image.setAttribute('href', asset.url);
+      it.image.setAttribute('width', String(p.natural.width));
+      it.image.setAttribute('height', String(p.natural.height));
     }
     const [a, d, tx, ty] = patternMatrix(p);
-    this.image.setAttribute('transform', `matrix(${a} 0 0 ${d} ${tx} ${ty})`);
-    return `url(#${this.id})`;
+    it.image.setAttribute('transform', `matrix(${a} 0 0 ${d} ${tx} ${ty})`);
+    return `url(#cv-pat-${p.id})`;
   }
 }
 
-/** Переиспользуем узлы: на каждом кадре меняются только атрибуты. */
-function syncPrims(g: SVGGElement, prims: ShapePrim[], imageFill: ImageFill): void {
+const tagOf = (p: ShapePrim): 'g' | 'path' | 'rect' => (p.kind === 'group' ? 'g' : p.kind === 'path' || (p.kind === 'image' && p.polys) ? 'path' : 'rect');
+
+/** Переиспользуем узлы: на каждом кадре меняются только атрибуты. Группы — вложенные <g> с общей прозрачностью. */
+function syncPrims(g: SVGGElement, prims: ShapePrim[], fills: ImageFills): void {
   for (let i = 0; i < prims.length; i++) {
     const p = prims[i];
-    const tag = p.kind === 'path' ? 'path' : 'rect';
+    const tag = tagOf(p);
     let el = g.children[i] as SVGElement | undefined;
     if (!el || el.tagName !== tag) {
       const n = svgEl(tag);
@@ -347,21 +368,28 @@ function syncPrims(g: SVGGElement, prims: ShapePrim[], imageFill: ImageFill): vo
       else g.appendChild(n);
       el = n;
     }
-    if (p.kind === 'path') {
-      el.setAttribute('d', polysToD(p.polys));
+    el.dataset.id = p.id;
+    if (p.kind === 'group') {
+      if (p.opacity < 1) el.setAttribute('opacity', fmt(p.opacity));
+      else el.removeAttribute('opacity');
+      syncPrims(el as SVGGElement, p.children, fills);
+      continue;
+    }
+    const polys = p.kind === 'path' ? p.polys : p.kind === 'image' ? p.polys : undefined;
+    if (polys) {
+      el.setAttribute('d', polysToD(polys));
       el.setAttribute('fill-rule', 'evenodd');
-    } else {
+    } else if (p.kind !== 'path') {
       el.setAttribute('x', fmt(p.x));
       el.setAttribute('y', fmt(p.y));
       el.setAttribute('width', fmt(p.w));
       el.setAttribute('height', fmt(p.h));
     }
-    const fill = p.kind === 'image' ? imageFill.update(p) : p.fill;
+    const fill = p.kind === 'image' ? fills.update(p) : p.fill;
     const opacity = p.kind === 'image' ? 1 : p.opacity;
     el.setAttribute('fill', fill);
     if (opacity < 1) el.setAttribute('fill-opacity', fmt(opacity));
     else el.removeAttribute('fill-opacity');
-    el.dataset.id = p.id;
   }
   while (g.children.length > prims.length) g.lastChild!.remove();
 }

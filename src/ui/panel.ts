@@ -1,4 +1,4 @@
-import { type App, formatHold } from '../app';
+import { type App, type FillTarget, formatHold } from '../app';
 import { FORMATS, FORMAT_ORDER, feasibleMinSide } from '../core/grid';
 import { REFERENCE_GRID, REFERENCE_SIGNS } from '../core/presets';
 import { normalizeSeed } from '../core/rng';
@@ -245,43 +245,26 @@ export class Panel {
           row('Цвет I', colorField(() => app.doc.ic, (v, fin) => app.setDoc((d) => (d.ic = v), fin ? 'Цвет пересечения' : undefined))),
           () => app.doc.mode === 'intersect',
         ),
-        visibleIf(row('Картинка I', this.imageField()), () => app.doc.mode === 'intersect'),
-        visibleIf(
-          row(
-            'Вписать',
-            segmented<ImageFit>(
-              [
-                { value: 'cover', label: 'Заполнить', title: 'Картинка заполняет пересечение и масштабируется вместе с ним' },
-                { value: 'window', label: 'Окно', title: 'Картинка закреплена за артбордом, пересечение — окно в неё' },
-              ],
-              () => app.doc.icFit,
-              (f) => app.setIntersectFit(f),
-            ),
-          ),
-          () => app.doc.mode === 'intersect' && !!app.doc.icImage,
-        ),
-        visibleIf(
-          ctl(h('div', { class: 'note' }, 'Картинку можно перетащить на холст или вставить ', kbd('⌘V'), '. Цвет I виден сквозь прозрачные места.')),
-          () => app.doc.mode === 'intersect',
-        ),
+        visibleIf(row('Картинка I', this.imageField('i')), () => app.doc.mode === 'intersect'),
+        visibleIf(row('Вписать', this.fitControl('i')), () => app.doc.mode === 'intersect' && !!app.doc.icImage),
       ],
       { id: 'mode' },
     );
   }
 
-  /** Загрузка / замена / удаление картинки пересечения. */
-  private imageField(): Control {
+  /** Загрузка / замена / удаление картинки для A, B или I. Цвет остаётся подложкой. */
+  private imageField(t: FillTarget): Control {
     const app = this.app;
     const pick = async () => {
       const file = await pickFile('image/png,image/jpeg,image/webp,image/gif,image/svg+xml');
-      if (file) await app.loadIntersectImage(file);
+      if (file) await app.loadImage(t, file);
     };
     const thumb = h('button', { class: 'img-thumb', type: 'button', title: 'Заменить картинку', onClick: pick });
     const info = h('span', { class: 'img-info' });
     const upload = button({ label: 'Загрузить…', cls: 'btn-sm', onClick: pick });
-    const remove = h('button', { class: 'icon-btn', type: 'button', title: 'Убрать картинку', html: ICONS.close, onClick: () => app.clearIntersectImage() });
+    const remove = h('button', { class: 'icon-btn', type: 'button', title: 'Убрать картинку (останется цвет)', html: ICONS.close, onClick: () => app.clearImage(t) });
     return ctl(h('div', { class: 'img-field' }, thumb, info, upload, remove), () => {
-      const id = app.doc.icImage;
+      const id = app.imageOf(t);
       const a = getAsset(id);
       thumb.hidden = !a;
       upload.hidden = !!a;
@@ -296,6 +279,19 @@ export class Panel {
         info.title = id ? 'Картинка была в другом браузере или пресете — загрузите её заново' : '';
       }
     });
+  }
+
+  private fitControl(t: FillTarget): Control {
+    const app = this.app;
+    const what = t === 'i' ? 'пересечение' : `форму ${t.toUpperCase()}`;
+    return segmented<ImageFit>(
+      [
+        { value: 'cover', label: 'Заполнить', title: `Картинка заполняет ${what} и масштабируется вместе с ней` },
+        { value: 'window', label: 'Окно', title: `Картинка закреплена за артбордом, ${what} — окно в неё` },
+      ],
+      () => app.fitOf(t),
+      (f) => app.setImageFit(t, f),
+    );
   }
 
   private modeSeg(): Control {
@@ -339,14 +335,18 @@ export class Panel {
     });
     const block = h('div', { class: 'shape-block' });
     const opacityRow = visibleIf(row('Непрозр.', opacity), () => modeUsesOpacity(app.doc.mode));
+    const imageRow = row('Картинка', this.imageField(id));
+    const fitRow = visibleIf(row('Вписать', this.fitControl(id)), () => !!app.doc[id].image);
     const geomRow = group(h('div', { class: 'geom' }, ...geom.map((g) => g.el)), geom);
-    block.append(head.el, opacityRow.el, geomRow.el);
+    block.append(head.el, imageRow.el, fitRow.el, opacityRow.el, geomRow.el);
     return {
       el: block,
       update() {
         block.classList.toggle('selected', app.selected === id);
         head.update();
         color.update();
+        imageRow.update();
+        fitRow.update();
         opacityRow.update();
         geomRow.update();
       },
@@ -372,6 +372,7 @@ export class Panel {
       [
         this.shapeBlock('a'),
         this.shapeBlock('b'),
+        ctl(h('div', { class: 'note' }, 'Картинку можно перетащить прямо на форму или пересечение, или вставить ', kbd('⌘V'), ' в выбранную форму. Цвет виден сквозь прозрачные места картинки.')),
         row('Фон', colorField(() => app.doc.bg, (v, fin) => app.setDoc((d) => (d.bg = v), fin ? 'Цвет фона' : undefined))),
         ctl(h('div', { class: 'btn-row' }, swap, reset)),
       ],
@@ -484,7 +485,7 @@ export class Panel {
       [
         ctl(wrap, () => {
           const d = app.doc;
-          const key = [d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.icImage, d.icFit, !!getAsset(d.icImage), d.grid.show, d.grid.color, d.grid.opacity, d.grid.above].join();
+          const key = [d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.icImage, d.icFit, d.a.image, d.a.fit, d.b.image, d.b.fit, [d.icImage, d.a.image, d.b.image].map((x) => !!getAsset(x)).join(''), d.grid.show, d.grid.color, d.grid.opacity, d.grid.above].join();
           if (key === lastKey) return;
           lastKey = key;
           tiles.forEach((t) => t.update());
@@ -545,7 +546,7 @@ export class Panel {
     const stripCtl = ctl(strip, () => {
       const { keys, error } = app.loopKeys();
       const d = app.doc;
-      const key = JSON.stringify([keys, d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.icImage, d.icFit, !!getAsset(d.icImage), d.n, d.format, d.grid]);
+      const key = JSON.stringify([keys, d.mode, d.top, d.a.color, d.b.color, d.a.opacity, d.b.opacity, d.bg, d.ic, d.icImage, d.icFit, d.a.image, d.a.fit, d.b.image, d.b.fit, [d.icImage, d.a.image, d.b.image].map((x) => !!getAsset(x)).join(''), d.n, d.format, d.grid]);
       if (key !== stripKey) {
         stripKey = key;
         strip.replaceChildren(

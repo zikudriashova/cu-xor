@@ -46,6 +46,17 @@ describe('serialize', () => {
     expect(back.assets).toEqual({});
   });
 
+  it('URL hash: картинки форм A и B сохраняются; старые ссылки без них — только цвет', () => {
+    const s = defaultState();
+    s.doc.a.image = 'aa1';
+    s.doc.a.fit = 'window';
+    s.doc.b.image = 'bb2';
+    const back = stateFromHash('#' + stateToHash(s))!;
+    expect([back.doc.a.image, back.doc.a.fit, back.doc.b.image, back.doc.b.fit]).toEqual(['aa1', 'window', 'bb2', 'cover']);
+    const old = stateFromHash('#a=0,0,3,4,EFEFED,1&b=2,2,6,4,EFEFED,1')!;
+    expect([old.doc.a.image, old.doc.a.fit]).toEqual(['', 'cover']);
+  });
+
   it('URL hash: id и режим картинки сохраняются', () => {
     const s = defaultState();
     s.doc.icImage = 'k9x2';

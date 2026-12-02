@@ -25,10 +25,15 @@ export interface RectPrim {
   opacity: number;
 }
 
-/** Картинка в пересечении: прямоугольник I, залитый изображением (placement — где лежит сама картинка). */
+/**
+ * Заливка картинкой. Контур — polys (A∖I, B∖I) или прямоугольник x,y,w,h (I, формы в Overlay).
+ * x,y,w,h — всегда габарит контура: от него считается pattern в Figma-формате.
+ * placement — где лежит сама картинка (cover относительно формы или артборда).
+ */
 export interface ImagePrim {
   kind: 'image';
   id: string;
+  polys?: Poly[];
   x: number;
   y: number;
   w: number;
@@ -38,7 +43,21 @@ export interface ImagePrim {
   placement: { x: number; y: number; w: number; h: number };
 }
 
-export type ShapePrim = PathPrim | RectPrim | ImagePrim;
+/** Форма с картинкой: цвет-подложка + картинка, прозрачность — общая на группу (как в Figma). */
+export interface GroupPrim {
+  kind: 'group';
+  id: string;
+  opacity: number;
+  children: (PathPrim | RectPrim | ImagePrim)[];
+}
+
+export type LeafPrim = PathPrim | RectPrim | ImagePrim;
+export type ShapePrim = LeafPrim | GroupPrim;
+
+/** Все картинки сцены, включая вложенные в группы. */
+export function imagePrims(nodes: ShapePrim[]): ImagePrim[] {
+  return nodes.flatMap((n) => (n.kind === 'group' ? n.children : [n])).filter((n): n is ImagePrim => n.kind === 'image');
+}
 
 export type AssetSizeLookup = (id: string) => { width: number; height: number } | undefined;
 
@@ -86,8 +105,15 @@ export interface ShapeStyle {
   ic: string;
   icImage?: string;
   icFit?: ImageFit;
-  a: { color: string; opacity: number };
-  b: { color: string; opacity: number };
+  a: ShapeFill;
+  b: ShapeFill;
+}
+
+export interface ShapeFill {
+  color: string;
+  opacity: number;
+  image?: string;
+  fit?: ImageFit;
 }
 
 const rectPrim = (id: string, e: Edges, fill: string, opacity: number): RectPrim => ({
@@ -118,6 +144,48 @@ export interface ShapePrimOpts {
   artboard?: { w: number; h: number };
 }
 
+function polysBox(polys: Poly[]): { x: number; y: number; w: number; h: number } {
+  let l = Infinity;
+  let t = Infinity;
+  let r = -Infinity;
+  let b = -Infinity;
+  for (const poly of polys)
+    for (const [x, y] of poly) {
+      l = Math.min(l, x);
+      t = Math.min(t, y);
+      r = Math.max(r, x);
+      b = Math.max(b, y);
+    }
+  return { x: l, y: t, w: r - l, h: b - t };
+}
+
+const boxOf = (e: Edges) => ({ x: e.l, y: e.t, w: e.r - e.l, h: e.b - e.t });
+
+/**
+ * Одна заливаемая область (A, B или I). Без картинки — как раньше, один примитив с id формы.
+ * С картинкой — группа: цвет-подложка (виден сквозь прозрачные места) + картинка по тому же контуру.
+ * frame — прямоугольник, который картинка заполняет в режиме «Заполнить»: вся форма целиком
+ * (а не только видимый остаток A∖I), поэтому вырез просто закрывает часть картинки.
+ */
+function fillArea(
+  id: string,
+  shape: { polys?: Poly[]; rect: Edges },
+  fill: ShapeFill,
+  opacity: number,
+  frame: Edges,
+  opts: ShapePrimOpts,
+): ShapePrim {
+  const base: PathPrim | RectPrim = shape.polys
+    ? { kind: 'path', id, polys: shape.polys, fill: fill.color, opacity }
+    : rectPrim(id, shape.rect, fill.color, opacity);
+  const nat = fill.image ? opts.assetSize?.(fill.image) : undefined;
+  if (!nat || !fill.image) return base;
+  const box = shape.polys ? polysBox(shape.polys) : boxOf(shape.rect);
+  const target = fill.fit === 'window' && opts.artboard ? { x: 0, y: 0, w: opts.artboard.w, h: opts.artboard.h } : boxOf(frame);
+  const image: ImagePrim = { kind: 'image', id: `${id}-image`, polys: shape.polys, ...box, asset: fill.image, natural: nat, placement: coverPlacement(target, nat) };
+  return { kind: 'group', id, opacity, children: [{ ...base, id: `${id}-color`, opacity: 1 }, image] };
+}
+
 export function shapePrims(style: ShapeStyle, pair: Pair, cell: number, opts: ShapePrimOpts = {}): ShapePrim[] {
   const E: Record<ShapeId, Edges> = {
     a: scaleEdges(edgesOf(pair.a), cell),
@@ -133,21 +201,14 @@ export function shapePrims(style: ShapeStyle, pair: Pair, cell: number, opts: Sh
     const e = E[id];
     if (e.r - e.l <= 0 || e.b - e.t <= 0) continue;
     if (style.mode === 'overlay') {
-      out.push(rectPrim(id.toUpperCase(), e, s.color, op));
+      out.push(fillArea(id.toUpperCase(), { rect: e }, s, op, e, opts));
     } else {
       const polys = rectMinus(e, I);
-      if (polys.length) out.push({ kind: 'path', id: id.toUpperCase(), polys, fill: s.color, opacity: op });
+      if (polys.length) out.push(fillArea(id.toUpperCase(), { polys, rect: e }, s, op, e, opts));
     }
   }
   if (style.mode === 'intersect' && I) {
-    // Цвет I остаётся подложкой — его видно сквозь прозрачные места картинки.
-    out.push(rectPrim('I', I, style.ic, 1));
-    const nat = style.icImage ? opts.assetSize?.(style.icImage) : undefined;
-    if (nat && style.icImage) {
-      const box = { x: I.l, y: I.t, w: I.r - I.l, h: I.b - I.t };
-      const frame = style.icFit === 'window' && opts.artboard ? { x: 0, y: 0, w: opts.artboard.w, h: opts.artboard.h } : box;
-      out.push({ kind: 'image', id: 'I-image', ...box, asset: style.icImage, natural: nat, placement: coverPlacement(frame, nat) });
-    }
+    out.push(fillArea('I', { rect: I }, { color: style.ic, opacity: 1, image: style.icImage, fit: style.icFit }, 1, I, opts));
   }
   return out;
 }
@@ -223,40 +284,59 @@ export interface SvgOpts {
 
 /**
  * Чистый SVG: фон отдельным rect, сетка отдельной группой, формы — evenodd-пути. Без масок и фильтров.
- * Картинка в пересечении — прямоугольник с pattern-заливкой в формате Figma (image fill).
+ * Заливка картинкой — pattern в формате Figma (image fill); форма с картинкой — группа «цвет + картинка».
+ * Одинаковые картинки встраиваются один раз, заливки ссылаются на них через <use>.
  */
 export function sceneToSVG(scene: Scene, opts: SvgOpts = {}): string {
   const W = fmt(scene.width);
   const H = fmt(scene.height);
   const pre = opts.idPrefix ?? '';
-  const images = scene.shapes
-    .filter((p): p is ImagePrim => p.kind === 'image')
-    .map((p, i) => ({ p, href: opts.href?.(p.asset), n: i }))
-    .filter((x): x is { p: ImagePrim; href: string; n: number } => !!x.href && x.p.w > 0 && x.p.h > 0);
-  const xlink = images.length ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : '';
+  const sources = new Map<string, { n: number; href: string; natural: ImagePrim['natural'] }>();
+  const patterns = new Map<ImagePrim, number>();
+  for (const p of imagePrims(scene.shapes)) {
+    const href = opts.href?.(p.asset);
+    if (!href || p.w <= 0 || p.h <= 0) continue;
+    if (!sources.has(p.asset)) sources.set(p.asset, { n: sources.size, href, natural: p.natural });
+    patterns.set(p, patterns.size);
+  }
+  const xlink = patterns.size ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : '';
   const out: string[] = [`<svg xmlns="http://www.w3.org/2000/svg"${xlink} width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" fill="none">`];
-  if (images.length) {
+  if (patterns.size) {
     out.push('  <defs>');
-    for (const { p, href, n } of images) {
+    for (const [p, n] of patterns) {
       const [a, d, tx, ty] = patternMatrix(p);
       out.push(`    <pattern id="${pre}pattern${n}" patternContentUnits="objectBoundingBox" width="1" height="1">`);
-      out.push(`      <use xlink:href="#${pre}image${n}" transform="matrix(${fmtM(a)} 0 0 ${fmtM(d)} ${fmtM(tx)} ${fmtM(ty)})"/>`);
+      out.push(`      <use xlink:href="#${pre}image${sources.get(p.asset)!.n}" transform="matrix(${fmtM(a)} 0 0 ${fmtM(d)} ${fmtM(tx)} ${fmtM(ty)})"/>`);
       out.push('    </pattern>');
-      out.push(`    <image id="${pre}image${n}" width="${p.natural.width}" height="${p.natural.height}" preserveAspectRatio="none" xlink:href="${href}"/>`);
+    }
+    for (const src of sources.values()) {
+      out.push(`    <image id="${pre}image${src.n}" width="${src.natural.width}" height="${src.natural.height}" preserveAspectRatio="none" xlink:href="${src.href}"/>`);
     }
     out.push('  </defs>');
   }
   if (scene.background) out.push(`  <rect id="background" width="${W}" height="${H}" fill="${scene.background.fill}"/>`);
   if (scene.grid && !scene.grid.above) out.push(gridToSVG(scene.grid));
   out.push('  <g id="shapes">');
-  for (const p of scene.shapes) {
-    if (p.kind !== 'image') {
-      out.push(primToSVG(p, '    '));
-      continue;
+  const emit = (p: ShapePrim, indent: string): void => {
+    if (p.kind === 'group') {
+      const op = p.opacity < 1 ? ` opacity="${fmt(p.opacity)}"` : '';
+      out.push(`${indent}<g id="${p.id}"${op}>`);
+      for (const c of p.children) emit(c, `${indent}  `);
+      out.push(`${indent}</g>`);
+    } else if (p.kind === 'image') {
+      const n = patterns.get(p);
+      if (n == null) return;
+      const fill = `url(#${pre}pattern${n})`;
+      out.push(
+        p.polys
+          ? `${indent}<path id="${p.id}" d="${polysToD(p.polys)}" fill="${fill}" fill-rule="evenodd"/>`
+          : `${indent}<rect id="${p.id}" x="${fmt(p.x)}" y="${fmt(p.y)}" width="${fmt(p.w)}" height="${fmt(p.h)}" fill="${fill}"/>`,
+      );
+    } else {
+      out.push(primToSVG(p, indent));
     }
-    const img = images.find((x) => x.p === p);
-    if (img) out.push(`    <rect id="${p.id}" x="${fmt(p.x)}" y="${fmt(p.y)}" width="${fmt(p.w)}" height="${fmt(p.h)}" fill="url(#${pre}pattern${img.n})"/>`);
-  }
+  };
+  for (const p of scene.shapes) emit(p, '    ');
   out.push('  </g>');
   if (scene.grid && scene.grid.above) out.push(gridToSVG(scene.grid));
   out.push('</svg>');
@@ -295,33 +375,59 @@ export function drawScene(ctx: Ctx2D, scene: Scene, opts: DrawOpts = {}): void {
     ctx.restore();
   };
   if (scene.grid && !scene.grid.above) drawGrid(scene.grid);
-  for (const p of scene.shapes) {
+  for (const p of scene.shapes) drawNode(ctx, p, opts);
+  if (scene.grid && scene.grid.above) drawGrid(scene.grid);
+}
+
+function tracePolys(ctx: Ctx2D, polys: Poly[]): void {
+  ctx.beginPath();
+  for (const poly of polys) {
+    poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  }
+}
+
+function drawNode(ctx: Ctx2D, p: ShapePrim, opts: DrawOpts): void {
+  if (p.kind === 'group') {
+    if (p.opacity >= 1) {
+      for (const c of p.children) drawNode(ctx, c, opts);
+      return;
+    }
+    // Прозрачность группы целиком: рисуем слои на отдельном холсте и кладём его с общей альфой —
+    // как <g opacity> в SVG, цвет-подложка не просвечивает сквозь картинку.
+    const layer = new OffscreenCanvas(ctx.canvas.width, ctx.canvas.height);
+    const lctx = layer.getContext('2d');
+    if (!lctx) return;
+    lctx.setTransform(ctx.getTransform());
+    for (const c of p.children) drawNode(lctx, c, opts);
     ctx.save();
-    if (p.kind === 'image') {
-      const img = opts.image?.(p.asset);
-      if (img && p.w > 0 && p.h > 0) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = p.opacity;
+    ctx.drawImage(layer, 0, 0);
+    ctx.restore();
+    return;
+  }
+  ctx.save();
+  if (p.kind === 'image') {
+    const img = opts.image?.(p.asset);
+    if (img && p.w > 0 && p.h > 0) {
+      if (p.polys) tracePolys(ctx, p.polys);
+      else {
         ctx.beginPath();
         ctx.rect(p.x, p.y, p.w, p.h);
-        ctx.clip();
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, p.placement.x, p.placement.y, p.placement.w, p.placement.h);
       }
-      ctx.restore();
-      continue;
+      ctx.clip('evenodd');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, p.placement.x, p.placement.y, p.placement.w, p.placement.h);
     }
+  } else {
     ctx.globalAlpha = p.opacity;
     ctx.fillStyle = p.fill;
-    if (p.kind === 'rect') {
-      ctx.fillRect(p.x, p.y, p.w, p.h);
-    } else {
-      ctx.beginPath();
-      for (const poly of p.polys) {
-        poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-        ctx.closePath();
-      }
+    if (p.kind === 'rect') ctx.fillRect(p.x, p.y, p.w, p.h);
+    else {
+      tracePolys(ctx, p.polys);
       ctx.fill('evenodd');
     }
-    ctx.restore();
   }
-  if (scene.grid && scene.grid.above) drawGrid(scene.grid);
+  ctx.restore();
 }

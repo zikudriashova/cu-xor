@@ -24,6 +24,9 @@ export interface Flash {
 
 const L = (id: ShapeId) => id.toUpperCase();
 
+/** Куда кладётся картинка: форма A, форма B или пересечение. */
+export type FillTarget = ShapeId | 'i';
+
 export const formatHold = (s: number): string => (s < 1 ? `${Math.round(s * 1000)} мс` : `${s.toFixed(1)} с`);
 
 /**
@@ -326,15 +329,27 @@ export class App {
     }, 'Цвета A↔B');
   }
 
-  /** Картинка в пересечение. Режим переключается на Intersect — только там она видна. */
-  async loadIntersectImage(file: File): Promise<boolean> {
+  // ---------- заливка картинкой (A, B, I) ----------
+
+  imageOf(t: FillTarget): string {
+    return t === 'i' ? this.doc.icImage : this.doc[t].image;
+  }
+
+  fitOf(t: FillTarget): ImageFit {
+    return t === 'i' ? this.doc.icFit : this.doc[t].fit;
+  }
+
+  /** Картинка в заливку формы или пересечения. Для I режим переключается на Intersect — только там I видно. */
+  async loadImage(t: FillTarget, file: File): Promise<boolean> {
     try {
       const asset = await addImageFile(file);
-      const switched = this.doc.mode !== 'intersect';
+      const switched = t === 'i' && this.doc.mode !== 'intersect';
       this.setDoc((d) => {
-        d.icImage = asset.id;
-        d.mode = 'intersect';
-      }, 'Картинка I');
+        if (t === 'i') {
+          d.icImage = asset.id;
+          d.mode = 'intersect';
+        } else d[t].image = asset.id;
+      }, `Картинка ${t.toUpperCase()}`);
       if (switched) this.toast('Включён режим Intersect — картинка показывается в пересечении');
       return true;
     } catch (err) {
@@ -343,12 +358,23 @@ export class App {
     }
   }
 
-  clearIntersectImage(): void {
-    this.setDoc((d) => (d.icImage = ''), 'Без картинки I');
+  clearImage(t: FillTarget): void {
+    this.setDoc((d) => {
+      if (t === 'i') d.icImage = '';
+      else d[t].image = '';
+    }, `Без картинки ${t.toUpperCase()}`);
   }
 
-  setIntersectFit(fit: ImageFit): void {
-    this.setDoc((d) => (d.icFit = fit), fit === 'window' ? 'Картинка: окно' : 'Картинка: в пересечение');
+  setImageFit(t: FillTarget, fit: ImageFit): void {
+    this.setDoc((d) => {
+      if (t === 'i') d.icFit = fit;
+      else d[t].fit = fit;
+    }, `Картинка ${t.toUpperCase()}: ${fit === 'window' ? 'окно' : 'заполнить'}`);
+  }
+
+  /** Все картинки документа — для JSON-пресета и восстановления после перезагрузки. */
+  imageIds(): string[] {
+    return [...new Set([this.doc.a.image, this.doc.b.image, this.doc.icImage].filter(Boolean))];
   }
 
   swapLayers(): void {

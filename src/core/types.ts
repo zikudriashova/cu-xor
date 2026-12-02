@@ -21,6 +21,9 @@ export interface Rect {
 export interface Shape extends Rect {
   color: string;
   opacity: number;
+  /** Заливка картинкой поверх цвета: id из state/assets, '' — только цвет. */
+  image: string;
+  fit: ImageFit;
 }
 
 export interface Pair {
