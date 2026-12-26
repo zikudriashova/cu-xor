@@ -391,6 +391,11 @@ input {
   min-height: 26px;
 }
 
+.row.row-stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
 .row-label {
   color: var(--fg-2);
 }

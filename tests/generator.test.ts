@@ -22,6 +22,17 @@ describe('сетка', () => {
   });
 });
 
+describe('форматы 2:1 и 1:2', () => {
+  it('2:1 — 2N×N, 1:2 — N×2N для всех модулей', () => {
+    for (const n of MODULES) {
+      const wide = makeGrid({ n, format: '2:1', margin: 0 });
+      const tall = makeGrid({ n, format: '1:2', margin: 0 });
+      expect([wide.cols, wide.rows]).toEqual([2 * n, n]);
+      expect([tall.cols, tall.rows]).toEqual([n, 2 * n]);
+    }
+  });
+});
+
 describe('generate', () => {
   it('1000 генераций подряд (8×8, по умолчанию) — ни одной невалидной', () => {
     for (let i = 0; i < 1000; i++) {

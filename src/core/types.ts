@@ -2,7 +2,7 @@
 export type Module = 8 | 12 | 16 | 24;
 export const MODULES: readonly Module[] = [8, 12, 16, 24];
 
-export type FormatId = '1:1' | '2:3' | '3:2' | '4:5' | '5:4';
+export type FormatId = '1:1' | '2:3' | '3:2' | '4:5' | '5:4' | '1:2' | '2:1';
 export type Margin = 0 | 1 | 2;
 export const MARGINS: readonly Margin[] = [0, 1, 2];
 

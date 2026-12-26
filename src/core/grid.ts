@@ -15,9 +15,11 @@ export const FORMATS: Record<FormatId, FormatDef> = {
   '3:2': { id: '3:2', label: '3:2', title: 'Горизонтальный 1.5N×N', qx: 6, qy: 4 },
   '4:5': { id: '4:5', label: '4:5', title: 'Вертикальный N×1.25N', qx: 4, qy: 5 },
   '5:4': { id: '5:4', label: '5:4', title: 'Горизонтальный 1.25N×N', qx: 5, qy: 4 },
+  '1:2': { id: '1:2', label: '1:2', title: 'Вертикальный N×2N', qx: 4, qy: 8 },
+  '2:1': { id: '2:1', label: '2:1', title: 'Горизонтальный 2N×N (например, билборд 6×3)', qx: 8, qy: 4 },
 };
 
-export const FORMAT_ORDER: readonly FormatId[] = ['1:1', '2:3', '3:2', '4:5', '5:4'];
+export const FORMAT_ORDER: readonly FormatId[] = ['1:1', '2:3', '3:2', '4:5', '5:4', '1:2', '2:1'];
 
 export function makeGrid(spec: GridSpec): Grid {
   const f = FORMATS[spec.format];

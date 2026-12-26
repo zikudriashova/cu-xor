@@ -185,7 +185,7 @@ export class Panel {
             (n) => app.setGridSpec({ n }),
           ),
         ),
-        row(
+        stackedRow(
           'Формат',
           segmented(
             FORMAT_ORDER.map((f) => ({ value: f, label: FORMATS[f].label, title: FORMATS[f].title })),
@@ -760,6 +760,13 @@ export class Panel {
   private keysSection(): Control {
     return section('Горячие клавиши', [ctl(hotkeyList('hotkeys-compact')), ctl(h('div', { class: 'note' }, 'Полный список — ', kbd('?')))], { id: 'keys' });
   }
+}
+
+/** Строка, где контрол идёт под подписью на всю ширину — для длинных переключателей (7 форматов). */
+function stackedRow(label: string, ...parts: (Control | HTMLElement)[]): Control {
+  const r = row(label, ...parts);
+  r.el.classList.add('row-stack');
+  return r;
 }
 
 const BRAND_MARK =
