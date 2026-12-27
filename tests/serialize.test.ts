@@ -88,6 +88,7 @@ describe('serialize', () => {
       minPad: 10,
       logo: false,
       corner: 'bl',
+      fit: false,
     };
     const back = stateFromHash(stateToHash(st))!;
     expect(back.prefs.type).toEqual(st.prefs.type);

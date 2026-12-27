@@ -51,6 +51,7 @@ function sanitizeType(raw: unknown): TypeOpts {
     minPad: num(o.minPad, 0, 400, d.minPad),
     logo: bool(o.logo, d.logo),
     corner: oneOf(o.corner as LogoCorner, CORNERS, d.corner),
+    fit: bool(o.fit, d.fit),
   };
 }
 
@@ -194,7 +195,7 @@ export function stateToHash(s: AppState): string {
     ['var', String(p.variants)],
     ['exp', [b01(p.exportOpts.transparent), p.exportOpts.scale, p.exportOpts.cell].join(',')],
     ['vid', [p.video.source, p.video.count, b01(p.video.loop), p.video.format, p.video.size, p.video.fps, p.video.lengthMode, n3(p.video.length), p.video.seed].join(',')],
-    ['tx', [b01(p.type.show), hex(p.type.color), n3(p.type.pad), n3(p.type.minPad), b01(p.type.logo), p.type.corner, n3(p.type.infoRatio)].join(',')],
+    ['tx', [b01(p.type.show), hex(p.type.color), n3(p.type.pad), n3(p.type.minPad), b01(p.type.logo), p.type.corner, n3(p.type.infoRatio), b01(p.type.fit)].join(',')],
     ['tsz', FORMAT_ORDER.map((f) => n3(p.type.sizes[f])).join(',')],
     ['tt', p.type.title],
     ['ti', p.type.info],
@@ -219,7 +220,7 @@ export function stateFromHash(hash: string): AppState | null {
   const [ad, ae, as, adl, aq] = list('anim');
   const [et, es, ec] = list('exp');
   const [vs, vc, vl, vf, vz, vr, vm, vlen, vseed] = list('vid');
-  const [ts, tc, tp, tm, tl, tco, tr] = list('tx');
+  const [ts, tc, tp, tm, tl, tco, tr, tf] = list('tx');
   const tsz = list('tsz');
   const lock = q.get('lock') ?? '00';
   const doc = sanitizeDoc({
@@ -257,6 +258,7 @@ export function stateFromHash(hash: string): AppState | null {
       logo: tl,
       corner: tco,
       infoRatio: tr,
+      fit: tf,
       sizes: Object.fromEntries(FORMAT_ORDER.map((f, i) => [f, tsz[i]])),
       title: q.get('tt') ?? undefined,
       info: q.get('ti') ?? undefined,

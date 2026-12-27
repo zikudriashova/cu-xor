@@ -1,4 +1,4 @@
-import { type Ink, type TypeResult, typeset } from '../core/typeset';
+import { type Ink, type TypeResult, type TypesetDoc, typeset } from '../core/typeset';
 import type { Doc, Pair, TypeOpts } from '../core/types';
 import { FONT_FAMILY, fontState, getLogo, typeAssetsVersion } from '../state/typeAssets';
 
@@ -32,19 +32,10 @@ function measure(text: string, size: number): Ink {
   return ink;
 }
 
-let memo: { key: string; status: TypeStatus } | null = null;
-
-/** Раскладка типографики для композиции в покое. Кэшируется: на холсте вызывается на каждом кадре. */
-export function typeStatus(doc: Doc, pair: Pair, t: TypeOpts): TypeStatus {
-  if (!t.show) return { state: 'off' };
-  const f = fontState();
-  if (f.state === 'loading') return { state: 'loading' };
-  if (f.state === 'none') return { state: 'nofont' };
+function layout(doc: TypesetDoc, pair: Pair, t: TypeOpts): TypeResult {
   const logo = getLogo();
-  const key = JSON.stringify([doc.n, doc.format, doc.margin, doc.mode, doc.top, pair, t, typeAssetsVersion()]);
-  if (memo?.key === key) return memo.status;
   const size = t.sizes[doc.format];
-  const result = typeset(
+  return typeset(
     doc,
     pair,
     {
@@ -58,6 +49,19 @@ export function typeStatus(doc: Doc, pair: Pair, t: TypeOpts): TypeStatus {
     },
     measure,
   );
+}
+
+let memo: { key: string; status: TypeStatus } | null = null;
+
+/** Раскладка типографики для композиции в покое. Кэшируется: на холсте вызывается на каждом кадре. */
+export function typeStatus(doc: Doc, pair: Pair, t: TypeOpts): TypeStatus {
+  if (!t.show) return { state: 'off' };
+  const f = fontState();
+  if (f.state === 'loading') return { state: 'loading' };
+  if (f.state === 'none') return { state: 'nofont' };
+  const key = JSON.stringify([doc.n, doc.format, doc.margin, doc.mode, doc.top, pair, t, typeAssetsVersion()]);
+  if (memo?.key === key) return memo.status;
+  const result = layout(doc, pair, t);
   const status: TypeStatus = result.ok ? { state: 'ok', result } : { state: 'fail', reason: result.reason };
   memo = { key, status };
   return status;
@@ -67,4 +71,27 @@ export function typeStatus(doc: Doc, pair: Pair, t: TypeOpts): TypeStatus {
 export function typeResult(doc: Doc, pair: Pair, t: TypeOpts): (TypeResult & { ok: true }) | null {
   const s = typeStatus(doc, pair, t);
   return s.state === 'ok' ? s.result : null;
+}
+
+/** Фильтр «помещается ли типографика» включён и может работать (шрифт загружен). */
+function fitActive(t: TypeOpts): boolean {
+  const f = fontState().state;
+  return t.show && t.fit && (f === 'local' || f === 'file');
+}
+
+/**
+ * Фильтр для генератора: пропускает только композиции, где встают заголовок, подпись и лого.
+ * undefined — фильтр выключен (или шрифта нет, и мерить нечем).
+ */
+export function fitFilter(doc: Doc, t: TypeOpts): ((pair: Pair) => boolean) | undefined {
+  if (!fitActive(t)) return undefined;
+  const d: TypesetDoc = { n: doc.n, format: doc.format, margin: doc.margin, mode: doc.mode, top: doc.top };
+  const opts = structuredClone(t);
+  return (pair) => layout(d, pair, opts).ok;
+}
+
+/** Всё, от чего зависит фильтр: если ключ сменился, сгенерированные наборы надо пересобрать. */
+export function fitKey(doc: Doc, t: TypeOpts): string | null {
+  if (!fitActive(t)) return null;
+  return JSON.stringify([doc.mode, doc.top, t.title, t.info, t.sizes[doc.format], t.infoRatio, t.pad, t.minPad, t.logo, t.corner, typeAssetsVersion()]);
 }

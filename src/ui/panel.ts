@@ -128,6 +128,7 @@ export class Panel {
       playBtn.classList.toggle('on', app.autoplay);
     });
     const cycleNote = h('div', { class: 'note' });
+    const fitNote = h('div', { class: 'note' });
 
     return section(
       'Генерация',
@@ -155,6 +156,28 @@ export class Panel {
             () => app.prefs.variants,
             (v) => app.setPrefs((p) => (p.variants = v)),
           ),
+        ),
+        visibleIf(
+          row(
+            'Под текст',
+            toggle(
+              () => app.prefs.type.fit,
+              (v) => app.setPrefs((p) => (p.type.fit = v)),
+              'Генерировать только композиции, где помещаются заголовок, подпись и лого',
+            ),
+          ),
+          () => app.prefs.type.show,
+        ),
+        visibleIf(
+          ctl(fitNote, () => {
+            const f = fontState().state;
+            fitNote.classList.toggle('warn', f === 'none');
+            fitNote.textContent =
+              f === 'none'
+                ? 'Фильтр не работает без шрифта: загрузите его в разделе «Типографика».'
+                : 'Генерация, варианты, петля и мутация берут только композиции, где помещается типографика.';
+          }),
+          () => app.prefs.type.show && app.prefs.type.fit,
         ),
       ],
       { id: 'gen' },

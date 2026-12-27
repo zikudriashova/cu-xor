@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TITLE_SIZES, type Measure, type TypeInput, bands, containers, typeset, wrapWords } from '../src/core/typeset';
+import { generate, mutate } from '../src/core/generator';
+import { makeGrid } from '../src/core/grid';
+import { Rng } from '../src/core/rng';
 import type { FormatId, Pair } from '../src/core/types';
+import { validate } from '../src/core/validate';
 
 /**
  * Узкий антиквенный шрифт без браузера: ширина ~0.39 em на знак, пробел 0.2 em.
@@ -155,5 +159,72 @@ describe('typeset: макеты из Figma', () => {
     if (!r.ok) throw new Error(r.reason);
     expect(r.texts).toHaveLength(1);
     expect(r.texts[0].shape).toBe('b');
+  });
+});
+
+describe('генерация «под текст»', () => {
+  const rules = { minSide: 2, allowNesting: false };
+  const fits = (format: FormatId, patch: Partial<TypeInput> = {}) => (pair: Pair) =>
+    typeset(doc(format), pair, input(format, patch), fakeMeasure).ok;
+
+  it('в каждом формате все сгенерированные композиции вмещают текст и лого', () => {
+    for (const format of ['1:1', '2:3', '3:2', '4:5', '5:4', '1:2', '2:1'] as FormatId[]) {
+      const grid = makeGrid(doc(format));
+      const accept = fits(format);
+      for (let i = 0; i < 40; i++) {
+        const res = generate({ grid, rules, seed: `FIT${format}${i}`, accept });
+        expect(res.ok).toBe(true);
+        expect(res.fit, `${format} FIT${i}`).toBeUndefined();
+        expect(validate(res.pair.a, res.pair.b, grid, rules).ok).toBe(true);
+        expect(accept(res.pair)).toBe(true);
+      }
+    }
+  });
+
+  it('тот же seed → та же композиция и с фильтром', () => {
+    const grid = makeGrid(doc('1:2'));
+    const a = generate({ grid, rules, seed: 'SAME', accept: fits('1:2') });
+    const b = generate({ grid, rules, seed: 'SAME', accept: fits('1:2') });
+    expect(a.pair).toEqual(b.pair);
+  });
+
+  it('текст не помещается никуда — валидная композиция с пометкой fit: false', () => {
+    const grid = makeGrid(doc('2:1'));
+    const res = generate({ grid, rules, seed: 'HUGE', accept: fits('2:1', { titleSize: 900 }) });
+    expect(res.ok).toBe(true);
+    expect(res.fit).toBe(false);
+    expect(validate(res.pair.a, res.pair.b, grid, rules).ok).toBe(true);
+  });
+
+  it('замок: заблокированная форма остаётся, вторая подбирается под текст', () => {
+    const grid = makeGrid(doc('2:1'));
+    const current: Pair = { a: { x: 3, y: 3, w: 19, h: 7 }, b: { x: 10, y: 9, w: 31, h: 12 } };
+    const accept = fits('2:1');
+    for (let i = 0; i < 20; i++) {
+      const res = generate({ grid, rules, seed: `LOCK${i}`, locks: { a: true }, current, accept });
+      expect(res.pair.a).toEqual(current.a);
+      expect(accept(res.pair)).toBe(true);
+    }
+  });
+
+  it('мутация с фильтром: из композиции, где текст помещается, шаг тоже с текстом', () => {
+    const grid = makeGrid(doc('2:1'));
+    const accept = fits('2:1');
+    let pair: Pair = { a: { x: 3, y: 3, w: 19, h: 7 }, b: { x: 10, y: 9, w: 31, h: 12 } };
+    const rng = new Rng('MUT');
+    for (let i = 0; i < 30; i++) {
+      const next = mutate({ grid, rules, pair, rng, accept });
+      expect(next).not.toBeNull();
+      expect(accept(next!)).toBe(true);
+      pair = next!;
+    }
+  });
+
+  it('мутация: если шага с текстом нет, берётся любой валидный', () => {
+    const grid = makeGrid(doc('2:1'));
+    const pair: Pair = { a: { x: 8, y: 6, w: 34, h: 9 }, b: { x: 1, y: 4, w: 40, h: 14 } };
+    const next = mutate({ grid, rules, pair, rng: new Rng('M2'), accept: () => false });
+    expect(next).not.toBeNull();
+    expect(validate(next!.a, next!.b, grid, rules).ok).toBe(true);
   });
 });

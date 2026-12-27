@@ -155,6 +155,8 @@ export interface TypeOpts {
   minPad: number;
   logo: boolean;
   corner: LogoCorner;
+  /** Генерировать только композиции, где помещаются типографика и лого. */
+  fit: boolean;
 }
 
 /** Настройки инструмента: не попадают в undo, но сохраняются в JSON/URL. */

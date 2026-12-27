@@ -43,6 +43,7 @@ export const DEFAULT_PREFS: Prefs = {
     minPad: 12,
     logo: true,
     corner: 'auto',
+    fit: true,
   },
 };
 

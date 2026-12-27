@@ -18,6 +18,7 @@ export class VariantsOverlay {
   open = false;
   private gridEl: HTMLDivElement;
   private items: Variant[] = [];
+  private fitKey: string | null = null;
   private countCtl;
 
   constructor(private readonly app: App) {
@@ -50,7 +51,10 @@ export class VariantsOverlay {
     );
     app.on((k) => {
       if (!this.open) return;
-      if (k.has('grid')) this.refresh();
+      // Фильтр «помещается текст» поменялся (текст, кегль, режим, шрифт) — варианты уже не те.
+      const fit = app.fitKey();
+      const fitChanged = fit !== this.fitKey;
+      if (k.has('grid') || ((k.has('prefs') || k.has('doc')) && fitChanged)) this.refresh();
       else if (k.has('doc')) this.render(); // цвета/режим — те же варианты, новый стиль
     });
     new ResizeObserver(() => this.open && this.render()).observe(this.el);
@@ -74,6 +78,7 @@ export class VariantsOverlay {
 
   refresh(): void {
     const n = this.app.prefs.variants * this.app.prefs.variants;
+    this.fitKey = this.app.fitKey();
     this.items = [];
     for (let i = 0; i < n * 3 && this.items.length < n; i++) {
       const seed = randomSeed();

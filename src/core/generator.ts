@@ -5,6 +5,8 @@ import type { Area, GridDims, Locks, Pair, Rect, Rules, ShapeId } from './types'
 import { validate } from './validate';
 
 const MAX_ATTEMPTS = 4000;
+/** Сколько валидных композиций проверить фильтром, прежде чем сдаться. */
+const MAX_FILTER_CHECKS = 800;
 
 export interface GenerateInput {
   grid: GridDims;
@@ -13,12 +15,19 @@ export interface GenerateInput {
   /** Заблокированные формы берутся из current без изменений. */
   locks?: Partial<Locks>;
   current?: Pair;
+  /**
+   * Дополнительный фильтр поверх правил (например, «помещается типографика»).
+   * Если ни одна из проверенных композиций не подошла, возвращается первая валидная с fit: false.
+   */
+  accept?: (pair: Pair) => boolean;
 }
 
 export interface GenerateResult {
   pair: Pair;
   ok: boolean;
   reason?: string;
+  /** false — фильтр accept не удалось удовлетворить, pair просто валидна. */
+  fit?: false;
 }
 
 /** Длина стороны: треугольное распределение на [m, L] — средние размеры чаще крайних. */
@@ -69,11 +78,27 @@ export function generate(input: GenerateInput): GenerateResult {
   const fixedA = lockA ? toRect(current!.a) : null;
   const fixedB = lockB ? toRect(current!.b) : null;
 
-  for (let i = 0; i < MAX_ATTEMPTS; i++) {
+  // Валидная пара проходит ещё и фильтр; первая валидная запоминается на случай, если фильтр не пройдёт никто.
+  const accept = input.accept;
+  const st = { checks: 0, first: null as Pair | null };
+  const take = (a: Rect, b: Rect): boolean => {
+    if (!validate(a, b, grid, rules).ok) return false;
+    if (!accept) return true;
+    const pair = { a: toRect(a), b: toRect(b) };
+    st.first ??= pair;
+    st.checks++;
+    return accept(pair);
+  };
+  const exhausted = () => !!accept && st.checks >= MAX_FILTER_CHECKS;
+  const unfit = (): GenerateResult | null => (st.first ? { pair: st.first, ok: true, fit: false } : null);
+
+  for (let i = 0; i < MAX_ATTEMPTS && !exhausted(); i++) {
     const a = fixedA ?? sampleRect(rng, area, m);
     const b = fixedB ?? sampleRect(rng, area, m);
-    if (validate(a, b, grid, rules).ok) return { pair: { a, b }, ok: true };
+    if (take(a, b)) return { pair: { a: toRect(a), b: toRect(b) }, ok: true };
   }
+  const early = unfit();
+  if (early) return early;
 
   // Запасной путь: полный перебор (на практике почти не нужен).
   const all = rng.shuffle(allRects(area, m));
@@ -81,17 +106,19 @@ export function generate(input: GenerateInput): GenerateResult {
     for (const r of all) {
       const a = fixedA ?? r;
       const b = fixedB ?? r;
-      if (validate(a, b, grid, rules).ok) return { pair: { a: toRect(a), b: toRect(b) }, ok: true };
+      if (take(a, b)) return { pair: { a: toRect(a), b: toRect(b) }, ok: true };
+      if (exhausted()) break;
     }
-    return { pair: fallbackPair, ok: false, reason: 'Для заблокированной формы нет валидной пары' };
+    return unfit() ?? { pair: fallbackPair, ok: false, reason: 'Для заблокированной формы нет валидной пары' };
   }
   const tries = Math.min(all.length, 300);
-  for (let i = 0; i < tries; i++) {
+  for (let i = 0; i < tries && !exhausted(); i++) {
     for (const r of all) {
-      if (validate(all[i], r, grid, rules).ok) return { pair: { a: toRect(all[i]), b: toRect(r) }, ok: true };
+      if (take(all[i], r)) return { pair: { a: toRect(all[i]), b: toRect(r) }, ok: true };
+      if (exhausted()) break;
     }
   }
-  return { pair: fallbackPair, ok: false, reason: 'Нет валидной композиции при текущих настройках' };
+  return unfit() ?? { pair: fallbackPair, ok: false, reason: 'Нет валидной композиции при текущих настройках' };
 }
 
 type MutOp = 'move-x' | 'move-y' | 'left' | 'right' | 'top' | 'bottom';
@@ -116,6 +143,8 @@ export interface MutateInput {
   pair: Pair;
   locks?: Partial<Locks>;
   rng: Rng;
+  /** Фильтр поверх правил: сначала ищется шаг, который его проходит; если такого нет — любой валидный. */
+  accept?: (pair: Pair) => boolean;
 }
 
 /** Сдвиг или ресайз одной незаблокированной формы на 1–2 клетки с сохранением валидности. */
@@ -124,10 +153,13 @@ export function mutate(input: MutateInput): Pair | null {
   const cands: [ShapeId, MutOp, number][] = [];
   for (const id of ids) for (const op of MUT_OPS) for (const d of [-2, -1, 1, 2]) cands.push([id, op, d]);
   input.rng.shuffle(cands);
+  let first: Pair | null = null;
   for (const [id, op, d] of cands) {
     const next = clonePair(input.pair);
     next[id] = applyMutation(next[id], op, d);
-    if (validate(next.a, next.b, input.grid, input.rules).ok) return next;
+    if (!validate(next.a, next.b, input.grid, input.rules).ok) continue;
+    if (!input.accept || input.accept(next)) return next;
+    first ??= next;
   }
-  return null;
+  return first;
 }

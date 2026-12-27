@@ -11,6 +11,7 @@ import { Animator } from './render/animator';
 import { History } from './state/history';
 import { addImageFile } from './state/assets';
 import { type Timeline, buildTimeline, pairAt } from './render/timeline';
+import { fitFilter, fitKey } from './render/typeLayer';
 
 export type ChangeKind = 'doc' | 'grid' | 'prefs' | 'selection' | 'history' | 'flash' | 'autoplay';
 export type ToastKind = 'info' | 'warn' | 'error';
@@ -138,14 +139,25 @@ export class App {
 
   // ---------- генерация ----------
 
+  /** Фильтр «помещается типографика» для генерации (undefined — выключен). */
+  get fit(): ((pair: Pair) => boolean) | undefined {
+    return fitFilter(this.doc, this.prefs.type);
+  }
+
+  /** Меняется, когда меняется то, что проходит через фильтр (для пересборки вариантов и петли). */
+  fitKey(): string | null {
+    return fitKey(this.doc, this.prefs.type);
+  }
+
   /** Случайная валидная композиция; без аргумента — новый seed. */
   generate(seed?: string): boolean {
     const s = normalizeSeed(seed ?? '') || randomSeed();
-    const res = generate({ grid: this.grid, rules: this.rules, seed: s, locks: this.prefs.locks, current: this.target });
+    const res = generate({ grid: this.grid, rules: this.rules, seed: s, locks: this.prefs.locks, current: this.target, accept: this.fit });
     if (!res.ok) {
       this.toast(res.reason ?? 'Не удалось сгенерировать', 'warn');
       return false;
     }
+    if (res.fit === false) this.toast('Не нашлось композиции, где помещается текст: уменьшите кегль или текст', 'warn');
     this.doc.seed = s;
     this.doc.edited = false;
     this.setGeometry(res.pair, 'animate');
@@ -155,7 +167,7 @@ export class App {
 
   /** Превью без применения — для сетки вариантов. */
   preview(seed: string): Pair | null {
-    const res = generate({ grid: this.grid, rules: this.rules, seed, locks: this.prefs.locks, current: this.target });
+    const res = generate({ grid: this.grid, rules: this.rules, seed, locks: this.prefs.locks, current: this.target, accept: this.fit });
     return res.ok ? res.pair : null;
   }
 
@@ -164,7 +176,7 @@ export class App {
       this.toast('Обе формы заблокированы', 'warn');
       return false;
     }
-    const next = mutate({ grid: this.grid, rules: this.rules, pair: this.target, locks: this.prefs.locks, rng: new Rng(randomSeed()) });
+    const next = mutate({ grid: this.grid, rules: this.rules, pair: this.target, locks: this.prefs.locks, rng: new Rng(randomSeed()), accept: this.fit });
     if (!next) {
       this.toast('Мутация: нет допустимого шага', 'warn');
       return false;
@@ -197,7 +209,7 @@ export class App {
     const res = rescalePair(target, oldGrid, newGrid, this.rules, this.prefs.locks);
     let pair = res.pair;
     if (res.status === 'failed') {
-      const g = generate({ grid: newGrid, rules: this.rules, seed: this.doc.seed || randomSeed() });
+      const g = generate({ grid: newGrid, rules: this.rules, seed: this.doc.seed || randomSeed(), accept: this.fit });
       pair = g.pair;
       this.toast('Не уложилось в правила — композиция перегенерирована');
     } else if (res.status === 'repaired') {
@@ -222,7 +234,7 @@ export class App {
         this.setGeometry(fixed, 'animate');
         this.toast('Композиция подправлена под новые правила');
       } else {
-        const g = generate({ grid: this.grid, rules: this.rules, seed: this.doc.seed || randomSeed() });
+        const g = generate({ grid: this.grid, rules: this.rules, seed: this.doc.seed || randomSeed(), accept: this.fit });
         if (g.ok) this.setGeometry(g.pair, 'animate');
         this.toast('Композиция перегенерирована под новые правила');
       }
@@ -507,12 +519,13 @@ export class App {
       }
       return keys.length < 2 ? { keys, error: 'В истории меньше двух разных композиций на этой сетке' } : { keys };
     }
-    const memo = JSON.stringify([this.target, grid.cols, grid.rows, grid.margin, this.rules, this.prefs.locks, v.count, v.seed]);
+    const memo = JSON.stringify([this.target, grid.cols, grid.rows, grid.margin, this.rules, this.prefs.locks, v.count, v.seed, this.fitKey()]);
+    const accept = this.fit;
     if (this.loopCache?.memo === memo) return this.loopCache.result;
     const keys: Pair[] = [this.target];
     let error: string | undefined;
     for (let i = 1; i < v.count; i++) {
-      const res = generate({ grid, rules: this.rules, seed: `${v.seed}-${i}`, locks: this.prefs.locks, current: keys[i - 1] });
+      const res = generate({ grid, rules: this.rules, seed: `${v.seed}-${i}`, locks: this.prefs.locks, current: keys[i - 1], accept });
       if (!res.ok) {
         error = res.reason ?? 'Не удалось сгенерировать';
         break;
