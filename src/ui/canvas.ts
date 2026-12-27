@@ -4,8 +4,11 @@ import { workArea } from '../core/grid';
 import type { Pair, Rect, ShapeId } from '../core/types';
 import type { Validation } from '../core/validate';
 import { fmt, polysToD } from '../render/outline';
-import { type ImagePrim, type ShapePrim, gridD, gridPrim, patternMatrix, shapePrims } from '../render/scene';
+import { type ImagePrim, type ShapePrim, gridD, gridPrim, patternMatrix, shapePrims, typeLayerOf } from '../render/scene';
+import { holdAt } from '../render/timeline';
+import { typeResult } from '../render/typeLayer';
 import { assetSize, getAsset } from '../state/assets';
+import { FONT_FAMILY, getLogo } from '../state/typeAssets';
 import { h, svgEl } from './dom';
 
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -59,6 +62,8 @@ export class CanvasView {
   private gridUnder: SVGPathElement;
   private gridOver: SVGPathElement;
   private shapesG: SVGGElement;
+  private typeG: SVGGElement;
+  private typeKey = '';
   private marginRect: SVGRectElement;
   private marginBand: SVGPathElement;
   private uiG: SVGGElement;
@@ -73,12 +78,13 @@ export class CanvasView {
     this.gridUnder = svgEl('path', { class: 'grid-lines', 'shape-rendering': 'crispEdges', fill: 'none' });
     this.gridOver = svgEl('path', { class: 'grid-lines', 'shape-rendering': 'crispEdges', fill: 'none' });
     this.shapesG = svgEl('g', { class: 'shapes' });
+    this.typeG = svgEl('g', { class: 'type-layer' });
     this.marginRect = svgEl('rect', { class: 'margin-guide', fill: 'none' });
     this.marginBand = svgEl('path', { class: 'margin-band', 'fill-rule': 'evenodd' });
     this.uiG = svgEl('g', { class: 'ui' });
     const defs = svgEl('defs');
     this.imageFills = new ImageFills(defs);
-    this.svg.append(defs, this.bg, this.gridUnder, this.shapesG, this.gridOver, this.marginBand, this.marginRect, this.uiG);
+    this.svg.append(defs, this.bg, this.gridUnder, this.shapesG, this.typeG, this.gridOver, this.marginBand, this.marginRect, this.uiG);
     this.el = h('div', { class: 'canvas', tabIndex: -1 }, this.svg);
     this.valid = app.validation();
 
@@ -155,7 +161,37 @@ export class CanvasView {
     const g = this.app.grid;
     const prims = shapePrims(this.app.doc, pair, this.cell, { assetSize, artboard: { w: g.cols * this.cell, h: g.rows * this.cell } });
     syncPrims(this.shapesG, prims, this.imageFills);
+    this.renderType(pair);
     this.renderUI(pair);
+  }
+
+  /** Типографика — только когда композиция стоит: в покое, в паузах автоплея и петли. На время движения скрыта. */
+  private renderType(pair: Pair): void {
+    const app = this.app;
+    const t = app.prefs.type;
+    const atRest = !app.animator.animating || (!!app.loopPlaying && holdAt(app.loopPlaying, app.animator.playhead));
+    const res = t.show && atRest ? typeResult(app.doc, pair, t) : null;
+    const layer = res ? typeLayerOf(res, this.cell, t.color) : null;
+    const logo = getLogo();
+    const key = layer ? JSON.stringify([layer, logo?.url]) : '';
+    if (key === this.typeKey) return;
+    this.typeKey = key;
+    if (!layer) {
+      this.typeG.replaceChildren();
+      return;
+    }
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const parts = layer.texts.map(
+      (p) =>
+        `<text font-family="'${FONT_FAMILY}'" font-size="${fmt(p.size)}" fill="${p.fill}" xml:space="preserve">${p.lines
+          .map((l) => `<tspan x="${fmt(l.x)}" y="${fmt(l.y)}">${esc(l.text)}</tspan>`)
+          .join('')}</text>`,
+    );
+    if (layer.logo && logo) {
+      const L = layer.logo;
+      parts.push(`<image href="${logo.url}" x="${fmt(L.x)}" y="${fmt(L.y)}" width="${fmt(L.w)}" height="${fmt(L.h)}" preserveAspectRatio="none"/>`);
+    }
+    this.typeG.innerHTML = parts.join('');
   }
 
   private renderUI(pair: Pair): void {

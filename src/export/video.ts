@@ -18,10 +18,12 @@ import {
   getFirstEncodableVideoCodec,
 } from 'mediabunny';
 import { makeGrid } from '../core/grid';
-import type { Doc, VideoFormat } from '../core/types';
+import type { Doc, TypeOpts, VideoFormat } from '../core/types';
 import { buildScene, drawScene } from '../render/scene';
+import { typeResult } from '../render/typeLayer';
 import { assetSize, getAsset } from '../state/assets';
-import { type Timeline, frameCount, pairAt } from '../render/timeline';
+import { FONT_FAMILY, getLogo } from '../state/typeAssets';
+import { type Timeline, frameCount, holdAt, pairAt } from '../render/timeline';
 
 /** Размер кадра: целая клетка от короткой стороны, стороны чётные (требование H.264). */
 export function videoFrameSize(doc: Doc, shortSide: number): { cell: number; width: number; height: number } {
@@ -64,6 +66,8 @@ export interface VideoJob {
   shortSide: number;
   /** Клетка SVG-экспорта: линия сетки 1px на такую клетку, в видео — пропорционально. */
   gridRefCell: number;
+  /** Типографика появляется в паузах между переходами, на время движения скрыта. */
+  type?: TypeOpts;
   onProgress?: (p: number) => void;
   signal?: AbortSignal;
 }
@@ -103,10 +107,17 @@ export async function encodeVideo(job: VideoJob): Promise<VideoResult> {
   try {
     for (let i = 0; i < frames; i++) {
       if (job.signal?.aborted) throw new DOMException('Экспорт отменён', 'AbortError');
-      const pair = pairAt(tl, i * dt * 1000);
+      const t = i * dt * 1000;
+      const pair = pairAt(tl, t);
+      const tr = job.type && holdAt(tl, t) ? typeResult(job.doc, pair, job.type) : null;
+      const type = tr && job.type ? { result: tr, color: job.type.color } : null;
       ctx.fillStyle = job.doc.bg;
       ctx.fillRect(0, 0, width, height);
-      drawScene(ctx, buildScene(job.doc, pair, { cell, transparent: false, gridWidth, assetSize }), { image: (id) => getAsset(id)?.image });
+      drawScene(ctx, buildScene(job.doc, pair, { cell, transparent: false, gridWidth, assetSize, type }), {
+        image: (id) => getAsset(id)?.image,
+        fontFamily: FONT_FAMILY,
+        logo: getLogo()?.image,
+      });
       await source.add(i * dt, dt);
       job.onProgress?.((i + 1) / frames);
       // Отдаём управление браузеру, чтобы прогресс перерисовывался.

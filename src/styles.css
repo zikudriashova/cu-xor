@@ -1254,3 +1254,52 @@ kbd {
     grid-template-columns: auto 1fr;
   }
 }
+
+/* типографика */
+
+.type-layer {
+  pointer-events: none;
+}
+
+.text-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  outline: none;
+  background: var(--input);
+  color: var(--fg);
+  font: 12px/1.4 var(--sans);
+  resize: vertical;
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+}
+
+.type-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.type-size .num {
+  width: 56px;
+}
+
+.type-status.ok {
+  color: var(--fg-2);
+}
+
+.geom.geom-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.logo-thumb {
+  width: 52px;
+  cursor: default;
+  background-size: contain;
+  background-color: #fff;
+}

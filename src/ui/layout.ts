@@ -6,6 +6,7 @@ import { cloneDoc } from '../core/doc';
 import { exportFileName, exportSVG } from '../export/svg';
 import { stateFromHash, stateFromJSON, stateToHash, stateToJSON } from '../state/serialize';
 import { addImageDataUrls, ensureAsset, exportAssets, getAsset, onAssetsChange } from '../state/assets';
+import { initTypeAssets, onTypeAssetsChange } from '../state/typeAssets';
 import { CanvasView } from './canvas';
 import { h, kbd } from './dom';
 import { HelpOverlay } from './help';
@@ -47,7 +48,7 @@ export function mountUI(root: HTMLElement, app: App): void {
   });
 
   // ---------- экспорт ----------
-  const svgText = () => exportSVG(app.doc, { cell: app.prefs.exportOpts.cell, transparent: app.prefs.exportOpts.transparent });
+  const svgText = () => exportSVG(app.doc, { cell: app.prefs.exportOpts.cell, transparent: app.prefs.exportOpts.transparent, type: app.prefs.type });
   const copySVG = () =>
     copyText(svgText()).then(
       () => app.toast('SVG в буфере — вставьте в Figma (⌘V)'),
@@ -64,7 +65,7 @@ export function mountUI(root: HTMLElement, app: App): void {
     copySVG,
     exportPNG: () => {
       const o = app.prefs.exportOpts;
-      exportPNG(app.doc, { cell: o.cell, scale: o.scale, transparent: o.transparent }).then(
+      exportPNG(app.doc, { cell: o.cell, scale: o.scale, transparent: o.transparent, type: app.prefs.type }).then(
         (blob) => {
           downloadBlob(exportFileName(app.doc, `${o.scale}x.png`), blob);
           app.toast(`PNG ${o.scale}x сохранён`);
@@ -105,6 +106,7 @@ export function mountUI(root: HTMLElement, app: App): void {
           format: v.format,
           shortSide: v.size,
           gridRefCell: app.prefs.exportOpts.cell,
+          type: structuredClone(app.prefs.type),
           onProgress,
           signal,
         });
@@ -168,6 +170,10 @@ export function mountUI(root: HTMLElement, app: App): void {
   canvas.layout();
 
   installHotkeys({ app, variants, help, copySVG });
+
+  // ---------- шрифт и лого типографики ----------
+  onTypeAssetsChange(() => app.emit('prefs'));
+  void initTypeAssets();
 
   // ---------- картинка пересечения ----------
   // Картинка загрузилась/восстановилась — перерисовать холст, панель и превью.

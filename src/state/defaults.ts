@@ -1,4 +1,5 @@
 import { REFERENCE_SIGNS } from '../core/presets';
+import { DEFAULT_TITLE_SIZES } from '../core/typeset';
 import type { AppState, Doc, Prefs } from '../core/types';
 
 const ref = REFERENCE_SIGNS[0];
@@ -31,6 +32,18 @@ export const DEFAULT_PREFS: Prefs = {
   variants: 3,
   exportOpts: { transparent: false, scale: 2, cell: 40 },
   video: { source: 'generate', count: 6, seed: 'LOOP', loop: true, lengthMode: 'auto', length: 8, format: 'mp4', size: 1080, fps: 60 },
+  type: {
+    show: false,
+    title: 'День открытых дверей 2027',
+    info: 'Центральный Телеграф\n25.12 15:00',
+    sizes: { ...DEFAULT_TITLE_SIZES },
+    infoRatio: 0.5,
+    color: '#1A1A1A',
+    pad: 24,
+    minPad: 12,
+    logo: true,
+    corner: 'auto',
+  },
 };
 
 export function defaultState(): AppState {

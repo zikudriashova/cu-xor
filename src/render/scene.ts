@@ -1,4 +1,5 @@
 import { makeGrid } from '../core/grid';
+import type { TypeResult } from '../core/typeset';
 import type { Doc, GridStyle, ImageFit, Mode, Pair, ShapeId } from '../core/types';
 import { type Edges, type Poly, edgesOf, fmt, intersectEdges, polysToD, rectMinus, scaleEdges } from './outline';
 
@@ -91,12 +92,44 @@ export interface GridPrim {
   above: boolean;
 }
 
+/** Текст: строки с началом на базовой линии, px сцены. */
+export interface TextPrim {
+  id: 'title' | 'info';
+  size: number;
+  fill: string;
+  lines: { text: string; x: number; y: number }[];
+}
+
+export interface LogoPrim {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Типографика поверх форм: тексты и лого. null — выключена или не помещается. */
+export interface TypeLayer {
+  texts: TextPrim[];
+  logo: LogoPrim | null;
+}
+
 export interface Scene {
   width: number;
   height: number;
   background: RectPrim | null;
   grid: GridPrim | null;
   shapes: ShapePrim[];
+  type: TypeLayer | null;
+}
+
+/** Раскладка из core/typeset (референсные px) → px сцены с клеткой cell. */
+export function typeLayerOf(result: TypeResult & { ok: true }, cell: number, color: string): TypeLayer {
+  const s = cell / result.refCell;
+  const r = (v: number) => Math.round(v * s * 100) / 100;
+  return {
+    texts: result.texts.map((t) => ({ id: t.role, size: r(t.size), fill: color, lines: t.lines.map((l) => ({ text: l.text, x: r(l.x), y: r(l.y) })) })),
+    logo: result.logo ? { x: r(result.logo.x), y: r(result.logo.y), w: r(result.logo.w), h: r(result.logo.h) } : null,
+  };
 }
 
 export interface ShapeStyle {
@@ -244,6 +277,8 @@ export interface SceneOpts {
   grid?: boolean;
   gridWidth?: number;
   gridOpacity?: number;
+  /** Готовая раскладка типографики и цвет текста. */
+  type?: { result: TypeResult & { ok: true }; color: string } | null;
 }
 
 export function buildScene(doc: Doc, pair: Pair, opts: SceneOpts): Scene {
@@ -259,7 +294,28 @@ export function buildScene(doc: Doc, pair: Pair, opts: SceneOpts): Scene {
     background: opts.transparent ? null : { kind: 'rect', id: 'background', x: 0, y: 0, w: W, h: H, fill: doc.bg, opacity: 1 },
     grid,
     shapes: shapePrims(doc, pair, opts.cell, { assetSize: opts.assetSize, artboard: { w: W, h: H } }),
+    type: opts.type ? typeLayerOf(opts.type.result, opts.cell, opts.type.color) : null,
   };
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function typeToSVG(t: TypeLayer, opts: SvgOpts): string[] {
+  const out = ['  <g id="type">'];
+  for (const p of t.texts) {
+    const family = esc(opts.fontFamily ?? 'serif');
+    const spans = p.lines.map((l) => `<tspan x="${fmt(l.x)}" y="${fmt(l.y)}">${esc(l.text)}</tspan>`).join('');
+    out.push(`    <text id="${p.id}" font-family="${family}" font-size="${fmt(p.size)}" fill="${p.fill}" xml:space="preserve">${spans}</text>`);
+  }
+  const logo = t.logo && opts.logo?.();
+  if (t.logo && logo) {
+    const [vx, vy, vw, vh] = logo.viewBox;
+    const sx = t.logo.w / vw;
+    const sy = t.logo.h / vh;
+    out.push(`    <g id="logo" transform="matrix(${fmtM(sx)} 0 0 ${fmtM(sy)} ${fmtM(t.logo.x - vx * sx)} ${fmtM(t.logo.y - vy * sy)})">${logo.inner}</g>`);
+  }
+  out.push('  </g>');
+  return out;
 }
 
 function primToSVG(p: PathPrim | RectPrim, indent: string): string {
@@ -280,6 +336,9 @@ export interface SvgOpts {
   href?: (assetId: string) => string | undefined;
   /** Префикс id для pattern — несколько SVG на одной странице не должны делить id. */
   idPrefix?: string;
+  /** Имя шрифта в <text> и содержимое SVG лого (вставляется векторами). */
+  fontFamily?: string;
+  logo?: () => { viewBox: [number, number, number, number]; inner: string } | null;
 }
 
 /**
@@ -338,6 +397,7 @@ export function sceneToSVG(scene: Scene, opts: SvgOpts = {}): string {
   };
   for (const p of scene.shapes) emit(p, '    ');
   out.push('  </g>');
+  if (scene.type) out.push(...typeToSVG(scene.type, opts));
   if (scene.grid && scene.grid.above) out.push(gridToSVG(scene.grid));
   out.push('</svg>');
   return out.join('\n');
@@ -351,6 +411,9 @@ type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export interface DrawOpts {
   /** Декодированная картинка по id ассета (для PNG и видео). */
   image?: (assetId: string) => CanvasImageSource | undefined;
+  /** CSS-имя загруженного шрифта и картинка лого. */
+  fontFamily?: string;
+  logo?: CanvasImageSource | null;
 }
 
 /** Тот же кадр в canvas — для PNG и будущего WebM (этап 2). */
@@ -376,7 +439,21 @@ export function drawScene(ctx: Ctx2D, scene: Scene, opts: DrawOpts = {}): void {
   };
   if (scene.grid && !scene.grid.above) drawGrid(scene.grid);
   for (const p of scene.shapes) drawNode(ctx, p, opts);
+  if (scene.type) drawType(ctx, scene.type, opts);
   if (scene.grid && scene.grid.above) drawGrid(scene.grid);
+}
+
+function drawType(ctx: Ctx2D, t: TypeLayer, opts: DrawOpts): void {
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  for (const p of t.texts) {
+    ctx.font = `${p.size}px "${opts.fontFamily ?? 'serif'}"`;
+    ctx.fillStyle = p.fill;
+    for (const l of p.lines) ctx.fillText(l.text, l.x, l.y);
+  }
+  if (t.logo && opts.logo) ctx.drawImage(opts.logo, t.logo.x, t.logo.y, t.logo.w, t.logo.h);
+  ctx.restore();
 }
 
 function tracePolys(ctx: Ctx2D, polys: Poly[]): void {

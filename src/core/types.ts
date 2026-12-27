@@ -138,6 +138,25 @@ export interface VideoOpts {
   fps: 30 | 60;
 }
 
+export type LogoCorner = 'auto' | 'tl' | 'tr' | 'bl' | 'br';
+
+/** Типографика поверх композиции. Размеры — в px при короткой стороне артборда 960, как в макетах Figma. */
+export interface TypeOpts {
+  show: boolean;
+  title: string;
+  info: string;
+  /** Кегль заголовка для каждого формата. */
+  sizes: Record<FormatId, number>;
+  /** Кегль подписи = заголовок × infoRatio. */
+  infoRatio: number;
+  color: string;
+  /** Отступ текста от края формы; minPad — для тесных мест. */
+  pad: number;
+  minPad: number;
+  logo: boolean;
+  corner: LogoCorner;
+}
+
 /** Настройки инструмента: не попадают в undo, но сохраняются в JSON/URL. */
 export interface Prefs {
   strict: boolean;
@@ -150,6 +169,7 @@ export interface Prefs {
   variants: 3 | 4;
   exportOpts: ExportOpts;
   video: VideoOpts;
+  type: TypeOpts;
 }
 
 export interface AppState {

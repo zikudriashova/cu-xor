@@ -1,5 +1,5 @@
 import { FORMAT_ORDER } from '../core/grid';
-import type { AppState, Doc, EasingId, FormatId, ImageFit, Margin, Mode, Module, Prefs, Sequence, Shape, VideoFormat, VideoSource } from '../core/types';
+import type { AppState, Doc, EasingId, FormatId, ImageFit, LogoCorner, Margin, Mode, Module, Prefs, Sequence, Shape, TypeOpts, VideoFormat, VideoSource } from '../core/types';
 import { DEFAULT_DOC, DEFAULT_PREFS } from './defaults';
 
 const VERSION = 1;
@@ -31,6 +31,28 @@ const MARGINS: readonly Margin[] = [0, 1, 2];
 const MODES: readonly Mode[] = ['exclude', 'overlay', 'intersect'];
 const EASINGS: readonly EasingId[] = ['linear', 'ease-in-out', 'expo-out', 'back-out'];
 const SEQS: readonly Sequence[] = ['together', 'move-resize'];
+const CORNERS: readonly LogoCorner[] = ['auto', 'tl', 'tr', 'bl', 'br'];
+const text = (v: unknown, fb: string, max = 300) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').slice(0, max) : fb);
+
+function sanitizeType(raw: unknown): TypeOpts {
+  const o = obj(raw);
+  const d = DEFAULT_PREFS.type;
+  const sz = obj(o.sizes);
+  const sizes = {} as TypeOpts['sizes'];
+  for (const f of FORMAT_ORDER) sizes[f] = num(sz[f], 8, 1000, d.sizes[f]);
+  return {
+    show: bool(o.show, d.show),
+    title: text(o.title, d.title),
+    info: text(o.info, d.info),
+    sizes,
+    infoRatio: num(o.infoRatio, 0.1, 2, d.infoRatio),
+    color: color(o.color, d.color),
+    pad: num(o.pad, 0, 400, d.pad),
+    minPad: num(o.minPad, 0, 400, d.minPad),
+    logo: bool(o.logo, d.logo),
+    corner: oneOf(o.corner as LogoCorner, CORNERS, d.corner),
+  };
+}
 
 function sanitizeShape(raw: unknown, fb: Shape): Shape {
   const o = obj(raw);
@@ -111,6 +133,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
       size: oneOf(Number(vd.size) as 720 | 1080 | 1440, [720, 1080, 1440] as const, p.video.size),
       fps: oneOf(Number(vd.fps) as 30 | 60, [30, 60] as const, p.video.fps),
     },
+    type: sanitizeType(o.type),
   };
 }
 
@@ -171,6 +194,10 @@ export function stateToHash(s: AppState): string {
     ['var', String(p.variants)],
     ['exp', [b01(p.exportOpts.transparent), p.exportOpts.scale, p.exportOpts.cell].join(',')],
     ['vid', [p.video.source, p.video.count, b01(p.video.loop), p.video.format, p.video.size, p.video.fps, p.video.lengthMode, n3(p.video.length), p.video.seed].join(',')],
+    ['tx', [b01(p.type.show), hex(p.type.color), n3(p.type.pad), n3(p.type.minPad), b01(p.type.logo), p.type.corner, n3(p.type.infoRatio)].join(',')],
+    ['tsz', FORMAT_ORDER.map((f) => n3(p.type.sizes[f])).join(',')],
+    ['tt', p.type.title],
+    ['ti', p.type.info],
   ];
   return pairs
     .map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%2C/gi, ',').replace(/%3A/gi, ':')}`)
@@ -192,6 +219,8 @@ export function stateFromHash(hash: string): AppState | null {
   const [ad, ae, as, adl, aq] = list('anim');
   const [et, es, ec] = list('exp');
   const [vs, vc, vl, vf, vz, vr, vm, vlen, vseed] = list('vid');
+  const [ts, tc, tp, tm, tl, tco, tr] = list('tx');
+  const tsz = list('tsz');
   const lock = q.get('lock') ?? '00';
   const doc = sanitizeDoc({
     n: q.get('n'),
@@ -220,6 +249,18 @@ export function stateFromHash(hash: string): AppState | null {
     variants: q.get('var'),
     exportOpts: { transparent: et, scale: es, cell: ec },
     video: { source: vs, count: vc, seed: vseed, loop: vl, lengthMode: vm, length: vlen, format: vf, size: vz, fps: vr },
+    type: {
+      show: ts,
+      color: tc,
+      pad: tp,
+      minPad: tm,
+      logo: tl,
+      corner: tco,
+      infoRatio: tr,
+      sizes: Object.fromEntries(FORMAT_ORDER.map((f, i) => [f, tsz[i]])),
+      title: q.get('tt') ?? undefined,
+      info: q.get('ti') ?? undefined,
+    },
   });
   return { doc, prefs };
 }

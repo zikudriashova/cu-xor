@@ -75,6 +75,30 @@ describe('serialize', () => {
 
   it('пустой hash → null', () => expect(stateFromHash('')).toBeNull());
 
+  it('URL hash: типографика — тексты с переводами строк, кегли по форматам, лого', () => {
+    const st = defaultState();
+    st.prefs.type = {
+      ...st.prefs.type,
+      show: true,
+      title: 'Заголовок, с запятой & знаками',
+      info: 'Место\n25.12 15:00',
+      sizes: { ...st.prefs.type.sizes, '2:1': 200, '1:2': 150 },
+      color: '#FF0000',
+      pad: 30,
+      minPad: 10,
+      logo: false,
+      corner: 'bl',
+    };
+    const back = stateFromHash(stateToHash(st))!;
+    expect(back.prefs.type).toEqual(st.prefs.type);
+  });
+
+  it('старая ссылка без типографики — типографика выключена, тексты по умолчанию', () => {
+    const st = defaultState();
+    const hash = stateToHash(st).split('&').filter((kv) => !/^(tx|tsz|tt|ti)=/.test(kv)).join('&');
+    expect(stateFromHash(hash)!.prefs.type).toEqual(defaultState().prefs.type);
+  });
+
   it('неполная ссылка: отсутствующие параметры берутся по умолчанию', () => {
     const s = stateFromHash('#a=0,0,3,4,EFEFED,1&b=2,2,6,4,EFEFED,1')!;
     const d = defaultState();

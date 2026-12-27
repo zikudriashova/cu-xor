@@ -2,7 +2,10 @@ import { type App, type FillTarget, formatHold } from '../app';
 import { FORMATS, FORMAT_ORDER, feasibleMinSide } from '../core/grid';
 import { REFERENCE_GRID, REFERENCE_SIGNS } from '../core/presets';
 import { normalizeSeed } from '../core/rng';
-import type { EasingId, ImageFit, Mode, Module, ShapeId, VideoFormat } from '../core/types';
+import type { EasingId, ImageFit, LogoCorner, Mode, Module, ShapeId, VideoFormat } from '../core/types';
+import { pairOf } from '../core/doc';
+import { typeStatus } from '../render/typeLayer';
+import { clearFontFile, clearLogo, fontState, getLogo, setFontFile, setLogoFile } from '../state/typeAssets';
 import { MODULES } from '../core/types';
 import { modeUsesOpacity } from '../render/scene';
 import { EASING_LABELS } from '../render/easing';
@@ -62,6 +65,7 @@ export class Panel {
       this.gridSection(),
       this.modeSection(),
       this.shapesSection(),
+      this.typeSection(),
       this.gridStyleSection(),
       this.animSection(),
       this.referencesSection(),
@@ -298,6 +302,137 @@ export class Panel {
     const app = this.app;
     const seg = segmented(MODE_OPTS, () => app.doc.mode, (m) => app.setDoc((d) => (d.mode = m), `Режим ${m}`), 'seg-wide');
     return group(h('div', { class: 'stack' }, seg.el), [seg]);
+  }
+
+  // ---------- Типографика ----------
+
+  private typeSection(): Control {
+    const app = this.app;
+    const t = () => app.prefs.type;
+    const set = (mut: (p: typeof app.prefs.type) => void) => app.setPrefs((p) => mut(p.type));
+
+    const status = h('div', { class: 'note type-status' });
+    const statusCtl = ctl(status, () => {
+      const s = typeStatus(app.doc, pairOf(app.doc), t());
+      status.classList.toggle('warn', s.state === 'fail' || s.state === 'nofont');
+      status.classList.toggle('ok', s.state === 'ok');
+      if (s.state === 'off') status.textContent = 'Выключено';
+      else if (s.state === 'loading') status.textContent = 'Ищу шрифт…';
+      else if (s.state === 'nofont') status.textContent = 'Шрифт CU Serif Condensed не найден в системе — загрузите файл шрифта ниже.';
+      else if (s.state === 'fail') status.textContent = `${s.reason}. Типографика и лого скрыты.`;
+      else {
+        const where = s.result.texts.map((x) => `${x.role === 'title' ? 'заголовок' : 'подпись'} — в ${x.shape.toUpperCase()}`).join(', ');
+        const logo = s.result.logo ? `, лого — ${CORNER_NAME[s.result.logo.corner]}` : '';
+        status.textContent = `Помещается: ${where || 'текста нет'}${logo}. На время движения скрывается.`;
+      }
+    });
+
+    const title = textArea(() => t().title, (v) => set((p) => (p.title = v)), 2);
+    const info = textArea(() => t().info, (v) => set((p) => (p.info = v)), 2);
+
+    const sizeNote = h('span', { class: 'note' });
+    const size = numberField({ get: () => t().sizes[app.doc.format], set: (v) => set((p) => (p.sizes[app.doc.format] = v)), min: 8, max: 1000 });
+    const sizeCtl = ctl(h('div', { class: 'type-size' }, size.el, sizeNote), () => {
+      size.update();
+      const s = t().sizes[app.doc.format];
+      sizeNote.textContent = `формат ${app.doc.format} · подпись ${Math.round(s * t().infoRatio * 10) / 10}`;
+    });
+
+    const pad = numberField({ label: 'обычн.', get: () => t().pad, set: (v) => set((p) => (p.pad = v)), min: 0, max: 400 });
+    const minPad = numberField({ label: 'мин.', get: () => t().minPad, set: (v) => set((p) => (p.minPad = v)), min: 0, max: 400 });
+
+    // Шрифт: системный или загруженный файл. В репозиторий и ссылку не попадает.
+    const fontInfo = h('span', { class: 'img-info' });
+    const fontUpload = button({
+      label: 'Файл…',
+      cls: 'btn-sm',
+      title: 'Загрузить файл шрифта (OTF, TTF, WOFF) — он останется только в этом браузере',
+      onClick: async () => {
+        const file = await pickFile('.otf,.ttf,.woff,.woff2');
+        if (!file) return;
+        try {
+          await setFontFile(file);
+          app.toast(`Шрифт ${file.name} загружен`);
+        } catch (err) {
+          app.toast((err as Error).message, 'error');
+        }
+      },
+    });
+    const fontReset = h('button', { class: 'icon-btn', type: 'button', title: 'Убрать загруженный файл (вернуться к системному шрифту)', html: ICONS.close, onClick: () => void clearFontFile() });
+    const fontCtl = ctl(h('div', { class: 'img-field' }, fontInfo, fontUpload, fontReset), () => {
+      const f = fontState();
+      fontReset.hidden = f.state !== 'file';
+      fontInfo.classList.toggle('warn', f.state === 'none');
+      fontInfo.textContent = f.state === 'file' ? f.name : f.state === 'local' ? 'в системе' : f.state === 'none' ? 'не найден' : '…';
+      fontInfo.title = f.state === 'local' ? 'CU Serif Condensed установлен в системе' : fontInfo.textContent;
+    });
+
+    // Лого: SVG, вставляется в экспорт векторами.
+    const logoThumb = h('span', { class: 'img-thumb logo-thumb' });
+    const logoInfo = h('span', { class: 'img-info' });
+    const logoUpload = button({
+      label: 'SVG…',
+      cls: 'btn-sm',
+      title: 'Загрузить лого в SVG (экспорт из Figma) — останется только в этом браузере',
+      onClick: async () => {
+        const file = await pickFile('image/svg+xml,.svg');
+        if (!file) return;
+        try {
+          await setLogoFile(file);
+          set((p) => (p.logo = true));
+          app.toast(`Лого ${file.name} загружено`);
+        } catch (err) {
+          app.toast((err as Error).message, 'error');
+        }
+      },
+    });
+    const logoRemove = h('button', { class: 'icon-btn', type: 'button', title: 'Убрать лого', html: ICONS.close, onClick: () => void clearLogo() });
+    const logoToggle = toggle(() => t().logo, (v) => set((p) => (p.logo = v)), 'Показывать лого');
+    const logoCtl = ctl(h('div', { class: 'img-field' }, logoToggle.el, logoThumb, logoInfo, logoUpload, logoRemove), () => {
+      logoToggle.update();
+      const l = getLogo();
+      logoThumb.hidden = !l;
+      logoRemove.hidden = !l;
+      logoInfo.hidden = !!l;
+      if (l) {
+        logoThumb.style.backgroundImage = `url("${l.url}")`;
+        logoThumb.title = l.name;
+      }
+      logoInfo.textContent = 'не загружено';
+    });
+    const corner = segmented<LogoCorner>(
+      [
+        { value: 'auto', label: 'Авто', title: 'Первый свободный угол: ↗ ↖ ↘ ↙' },
+        { value: 'tl', label: '↖', title: 'Левый верхний' },
+        { value: 'tr', label: '↗', title: 'Правый верхний' },
+        { value: 'bl', label: '↙', title: 'Левый нижний' },
+        { value: 'br', label: '↘', title: 'Правый нижний' },
+      ],
+      () => t().corner,
+      (v) => set((p) => (p.corner = v)),
+    );
+
+    const on = () => t().show;
+    return section(
+      'Типографика',
+      [
+        row('Показывать', toggle(on, (v) => set((p) => (p.show = v)), 'Типографика и лого поверх форм')),
+        statusCtl,
+        visibleIf(stackedRow('Заголовок', title), on),
+        visibleIf(stackedRow('Подпись', info), on),
+        visibleIf(row('Кегль', sizeCtl), on),
+        visibleIf(row('Цвет', colorField(() => t().color, (v) => set((p) => (p.color = v)))), on),
+        visibleIf(row('Отступ', group(h('div', { class: 'geom geom-2' }, pad.el, minPad.el), [pad, minPad])), on),
+        visibleIf(row('Шрифт', fontCtl), on),
+        visibleIf(row('Лого', logoCtl), on),
+        visibleIf(stackedRow('Угол лого', corner), () => on() && t().logo && !!getLogo()),
+        visibleIf(
+          ctl(h('div', { class: 'note' }, 'Кегль и отступы — в px при короткой стороне 960, как в макетах. Перенос только по словам: если текст не помещается, типографика и лого не ставятся.')),
+          on,
+        ),
+      ],
+      { id: 'type' },
+    );
   }
 
   // ---------- Формы и цвет ----------
@@ -763,6 +898,20 @@ export class Panel {
 }
 
 /** Строка, где контрол идёт под подписью на всю ширину — для длинных переключателей (7 форматов). */
+const CORNER_NAME: Record<Exclude<LogoCorner, 'auto'>, string> = { tl: 'слева сверху', tr: 'справа сверху', bl: 'слева снизу', br: 'справа снизу' };
+
+/** Многострочное поле: Enter — новая строка (явный перенос), применяется на лету. */
+function textArea(get: () => string, set: (v: string) => void, rows: number): Control {
+  const el = h('textarea', { class: 'text-input', rows, spellcheck: false });
+  el.addEventListener('input', () => set(el.value));
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') el.blur();
+  });
+  return ctl(el, () => {
+    if (document.activeElement !== el) el.value = get();
+  });
+}
+
 function stackedRow(label: string, ...parts: (Control | HTMLElement)[]): Control {
   const r = row(label, ...parts);
   r.el.classList.add('row-stack');

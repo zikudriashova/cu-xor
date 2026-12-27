@@ -87,6 +87,11 @@ export function pairAt(tl: Timeline, t: number): Pair {
   return t >= s.t1 ? clonePair(s.tween.to) : sampleTween(s.tween, t - s.t0);
 }
 
+/** Композиция стоит (пауза), а не едет — в паузах показывается типографика. */
+export function holdAt(tl: Timeline, t: number): boolean {
+  return segmentAt(tl, t).kind === 'hold';
+}
+
 /** Какая композиция сейчас «главная»: та, на которой пауза, или та, к которой идёт переход. */
 export function keyIndexAt(tl: Timeline, t: number): number {
   return segmentAt(tl, t).index;
