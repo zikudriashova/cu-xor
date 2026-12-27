@@ -77,7 +77,7 @@ export class Panel {
       h(
         'header',
         { class: 'panel-head' },
-        h('div', { class: 'brand' }, h('span', { class: 'brand-mark', html: BRAND_MARK }), 'ЦУ XOR'),
+        h('div', { class: 'brand' }, h('span', { class: 'brand-mark', html: BRAND_MARK }), 'ЦУ Graphics'),
         h('button', { class: 'icon-btn help-btn', type: 'button', title: 'Горячие клавиши (?)', onClick: actions.showHelp }, '?'),
       ),
       h('div', { class: 'panel-scroll' }, ...sections.map((s) => s.el)),
